@@ -295,7 +295,7 @@ fn stroke(p: &Path) -> Stroke {
 }
 
 /// Arrowheads for open sub-paths whose start or end cap is a triangle.
-fn triangle_caps(p: &Path) -> Vec<SkPath> {
+pub(crate) fn triangle_caps(p: &Path) -> Vec<SkPath> {
     let (want_start, want_end) = (p.start_cap() == Cap::Triangle, p.end_cap() == Cap::Triangle);
     if !want_start && !want_end {
         return Vec::new();

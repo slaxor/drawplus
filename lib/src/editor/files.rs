@@ -1,7 +1,7 @@
 //! Files through wimp's file picker, drawn over the window: drawings to
 //! open and save, libraries to load and save.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use wimp::canvas::{Canvas, Rect};
 use wimp::filepicker::{FilePicker, PickEvent};
@@ -10,6 +10,7 @@ use wimp::input::Input;
 use super::{Action, Editor};
 use crate::drawfile;
 use crate::library::{self, Library};
+use crate::svg;
 
 /// What the chosen file is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub(super) enum Purpose {
     Open,
     LoadLibrary,
     SaveLibrary,
+    ExportSvg,
 }
 
 impl Editor {
@@ -45,6 +47,17 @@ impl Editor {
         let current = self.config.library.borrow().path.clone();
         let picker = FilePicker::save(current.as_deref()).typed(library::FILETYPE, "Library");
         self.show_picker(picker, Purpose::SaveLibrary)
+    }
+
+    /// Shows the picker for an SVG file, named after the drawing.
+    pub(super) fn pick_export_svg(&mut self) -> Action {
+        let path = self
+            .doc
+            .path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("Drawing"));
+        let picker = FilePicker::save(Some(&svg_name(&path)));
+        self.show_picker(picker, Purpose::ExportSvg)
     }
 
     fn show_picker(&mut self, picker: FilePicker, purpose: Purpose) -> Action {
@@ -91,6 +104,14 @@ impl Editor {
                 }
                 Err(e) => self.say(format!("{}: {e}", path.display())),
             },
+            Purpose::ExportSvg => {
+                let typeface = self.config.typeface();
+                let svg = svg::export(&self.doc.drawing, &typeface, self.layers.hidden_mask());
+                match std::fs::write(&path, svg) {
+                    Ok(()) => self.say(format!("Exported {}", path.display())),
+                    Err(e) => self.say(format!("{}: {e}", path.display())),
+                }
+            }
             Purpose::SaveLibrary => {
                 self.config.library.borrow_mut().path = Some(path.clone());
                 self.library_saved(format!("Library saved to {}", path.display()))
@@ -104,6 +125,20 @@ impl Editor {
             picker.draw(canvas, bounds, &self.config.font);
         }
     }
+}
+
+/// `path` with its `,xxx` filetype suffix replaced by `.svg`.
+fn svg_name(path: &Path) -> PathBuf {
+    let typed = wimp::filetype::of(path).is_some();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = match name.rsplit_once(',') {
+        Some((stem, _)) if typed => stem,
+        _ => name.as_str(),
+    };
+    path.with_file_name(format!("{stem}.svg"))
 }
 
 #[cfg(test)]
@@ -169,5 +204,35 @@ mod tests {
         let mut canvas = Canvas::new(&mut px, 640, 480);
         ed.draw(&mut canvas);
         assert!(px.contains(&wimp::palette::DARK_BLUE) || px.contains(&wimp::palette::CREAM));
+    }
+
+    #[test]
+    fn svg_files_are_named_after_the_drawing() {
+        let cases = [
+            ("dir/pic,aff", "dir/pic.svg"),
+            ("pic", "pic.svg"),
+            ("a,b", "a,b.svg"),
+            ("a.b,aff", "a.b.svg"),
+        ];
+        for (drawing, want) in cases {
+            assert_eq!(svg_name(Path::new(drawing)), PathBuf::from(want));
+        }
+    }
+
+    #[test]
+    fn export_writes_svg() {
+        let path = std::env::temp_dir().join(format!("drawplus-export-{}.svg", std::process::id()));
+        let mut ed = test_editor();
+        run_str(&mut ed, "EXPORTSVG");
+        ed.handle(Input::Key(Stroke {
+            key: Key::Char('u'),
+            ctrl: true,
+            shift: false,
+        }));
+        typed(&mut ed, &path.display().to_string());
+        enter(&mut ed);
+        let svg = std::fs::read_to_string(&path).expect("exported");
+        std::fs::remove_file(&path).expect("cleanup");
+        assert!(svg.starts_with("<?xml"));
     }
 }

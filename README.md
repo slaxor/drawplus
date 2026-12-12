@@ -63,7 +63,15 @@ placed object moves by whole grid steps, so what was on the grid when it
 was stored lands on the grid again.
 
 Units, rulers and the library pane are remembered in
-`~/.config/drawplus/settings`.
+`~/.config/drawplus/settings`. A drawing keeps the units chosen for it in
+an object of type &4D of drawplus' own, next to the layer names; the grid
+and zoom go in Draw's own options object.
+
+Menu → Save → Export SVG writes the shown layers as SVG, in points:
+paths with their colours, widths, joins, caps and dashes; text and text
+areas as outlines of the glyphs drawplus draws (they look the same
+without RISC OS fonts, but are no longer text); sprites as embedded PNG,
+JPEGs as they are.
 
 ## Build & test
 

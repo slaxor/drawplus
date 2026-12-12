@@ -38,6 +38,7 @@
 .Save "Save"
 	"Save"		QUICKSAVE
 	"Save as..."		SAVE
+	"Export SVG..."		EXPORTSVG
 
 .Style "Style"
 	"Line width"		> .Style.Width

@@ -4,6 +4,7 @@
 //! anti-aliasing, [`edit`] changes objects, [`document`] keeps history.
 
 pub mod config;
+pub mod docsettings;
 pub mod document;
 pub mod drawfile;
 pub mod edit;
@@ -12,10 +13,12 @@ pub mod fonts;
 pub mod images;
 pub mod layers;
 pub mod library;
+pub mod png;
 pub mod points;
 pub mod render;
 pub mod settings;
 pub mod style;
+pub mod svg;
 pub mod text;
 pub mod textarea;
 pub mod units;

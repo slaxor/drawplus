@@ -43,6 +43,11 @@ pub static COMMANDS: &[Command] = &[
             ed.pick_save()
         }
     }),
+    cmd(
+        "EXPORTSVG",
+        "Export the shown layers as an SVG file",
+        |ed, _| ed.pick_export_svg(),
+    ),
     cmd("OPEN", "Open a Draw file in a new window", |ed, _| {
         ed.pick_open()
     }),

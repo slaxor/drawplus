@@ -29,6 +29,7 @@ use wimp::palette::{BLACK, GREY1, GREY4, RED, WHITE};
 use wimp::popups::{MenuContext, MenuEvent, Popups};
 
 use crate::config::Config;
+use crate::docsettings::DocSettings;
 use crate::document::Document;
 use crate::drawfile::{Bbox, Drawing, Object, Options, Point};
 use crate::layers::Layers;
@@ -101,6 +102,8 @@ pub struct Editor {
     carrying: Option<library::Carry>,
     /// Units of the rulers and measurements.
     units: Unit,
+    /// What the drawing keeps about itself, saved with it.
+    doc_settings: DocSettings,
     rulers: bool,
     /// Shift is held: points go at multiples of 45 degrees.
     shift: bool,
@@ -140,10 +143,12 @@ impl Editor {
         }
         let layers = Layers::from_drawing(&doc.drawing);
         let settings = config.settings.borrow().clone();
+        let doc_settings = DocSettings::from_drawing(&doc.drawing);
         Editor {
             picker: None,
             carrying: None,
-            units: settings.units,
+            units: doc_settings.units.unwrap_or(settings.units),
+            doc_settings,
             rulers: settings.rulers,
             shift: false,
             pointer: None,
@@ -386,6 +391,7 @@ impl Editor {
         let added = [
             self.doc.drawing.set_options(&self.options),
             self.layers.store(&mut self.doc.drawing),
+            self.doc_settings.store(&mut self.doc.drawing),
         ];
         for at in added.into_iter().flatten() {
             self.selection

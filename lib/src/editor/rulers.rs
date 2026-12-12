@@ -32,6 +32,7 @@ impl Editor {
         match Unit::parse(name) {
             Some(unit) => {
                 self.units = unit;
+                self.doc_settings.units = Some(unit);
                 self.remember(|s| s.units = unit)
             }
             None => self.say("UNITS needs \"mm\", \"cm\", \"in\" or \"pt\""),
@@ -242,6 +243,19 @@ mod tests {
             (kept.units, kept.rulers, problems.len()),
             (Unit::In, false, 0)
         );
+    }
+
+    #[test]
+    fn a_drawing_keeps_its_units() {
+        let path = std::env::temp_dir().join(format!("drawplus-units-{},aff", std::process::id()));
+        let mut ed = test_editor();
+        ed.doc.path = Some(path.clone());
+        run_str(&mut ed, "UNITS \"in\"");
+        run_str(&mut ed, "QUICKSAVE");
+        let config = std::rc::Rc::new(crate::config::Config::builtin());
+        let reopened = Editor::open(path.clone(), config).expect("saved");
+        std::fs::remove_file(&path).expect("cleanup");
+        assert_eq!(reopened.units, Unit::In);
     }
 
     #[test]
