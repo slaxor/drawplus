@@ -319,11 +319,17 @@ impl Editor {
         }
     }
 
+    /// Typing: the prompt, text being entered, or R and Shift-R turning
+    /// a library object being placed.
     fn char(&mut self, c: char) -> Action {
         if self.prompt.is_some() {
             return self.prompt_char(c);
         }
-        self.pending_char(c)
+        match (c, &self.carrying) {
+            ('r', Some(_)) => self.turn(1),
+            ('R', Some(_)) => self.turn(-1),
+            _ => self.pending_char(c),
+        }
     }
 
     /// Runs the popups with a menu context, then acts on what they report.
@@ -366,7 +372,7 @@ impl Editor {
     /// What the mouse does now, for the status line.
     fn hint(&self) -> &'static str {
         if self.carrying.is_some() {
-            "Library: Select places a copy, Adjust places another; Escape stops"
+            "Library: Select places, Adjust places another; R turns; Escape stops"
         } else if self.editing.is_some() {
             "Points: drag them; Adjust on a segment adds one; Delete removes; Escape ends"
         } else {

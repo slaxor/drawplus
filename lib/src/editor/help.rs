@@ -20,8 +20,9 @@ Mouse: Select (left), Menu (middle), Adjust (right), as on RISC OS.
   Shift keeps lines, moves and dragged points at multiples of 45 degrees
   and makes rectangles and ellipses square.
   Library pane: Select on a picture picks the object up; in the drawing
-  Select places a copy, Adjust places another; Menu on a picture renames
-  or deletes it.
+  Select places a copy, Adjust places another, R turns it a quarter
+  anticlockwise, Shift-R clockwise; Menu on a picture renames or deletes
+  it.
 ";
 
 /// The help text for `config`.

@@ -53,8 +53,10 @@ multiples of 45 degrees and makes rectangles and ellipses square.
 The object library works as in DrawPlus and Vector, with a pane at the
 right of the window showing every library object as a picture. Select on
 one picks it up, Select in the drawing places a copy and puts it down,
-Adjust places a copy and keeps it in hand; Select on the picture again or
-Escape puts it down. Menu on a picture renames or deletes it. Menu →
+Adjust places a copy and keeps it in hand; R turns it a quarter
+anticlockwise, Shift-R clockwise (Ctrl-T and Shift-Ctrl-T, `TURN`, do the
+same, and turn the selection when nothing is in hand); Select on the
+picture again or Escape puts it down. Menu on a picture renames or deletes it. Menu →
 Library → Add selection stores the selection under a name. The library
 is kept in `~/.config/drawplus/library,810` (DrawLib, filetype &810, the
 format DrawPlus and Vector use), saved after every change; Load library

@@ -10,15 +10,17 @@ use wimp::menus::{Entry, MenuDef, Submenu};
 use super::prompt::Ask;
 use super::tools::snap;
 use super::{Action, Editor};
+use crate::config::Config;
 use crate::drawfile::{Drawing, Object, Point};
-use crate::edit;
-use crate::library::Library;
+use crate::edit::{self, Linear};
 
 /// A library object following the pointer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Carry {
     pub(super) name: String,
     pub(super) at: Point,
+    /// Quarter turns anticlockwise, 0 to 3.
+    pub(super) turns: u8,
 }
 
 impl Editor {
@@ -33,8 +35,27 @@ impl Editor {
         self.carrying = Some(Carry {
             name: name.into(),
             at,
+            turns: 0,
         });
         Action::Redraw
+    }
+
+    /// Turns the carried object, else the selection, by `quarters` of a
+    /// turn anticlockwise (negative: clockwise), about its middle on the
+    /// grid when that is locked, so what was on the grid stays on it.
+    pub(super) fn turn(&mut self, quarters: i64) -> Action {
+        if let Some(carry) = &mut self.carrying {
+            carry.turns = (i64::from(carry.turns) + quarters).rem_euclid(4) as u8;
+            return Action::Redraw;
+        }
+        let Some(b) = self.selection_box() else {
+            return self.say("Nothing selected to turn");
+        };
+        let middle = snap(
+            Point::new((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2),
+            self.snap_step(),
+        );
+        self.rotate_selection(middle, 90.0 * quarters as f64)
     }
 
     /// Where a newly picked object appears: the middle of the view.
@@ -56,7 +77,7 @@ impl Editor {
         let (config, step) = (Rc::clone(&self.config), self.snap_step());
         let mut placed = None;
         self.doc.edit(|d| {
-            if let Some(mut object) = instance(&config.library.borrow(), &carry, d, step) {
+            if let Some(mut object) = instance(&config, &carry, d, step) {
                 object.set_layer(layer);
                 d.objects.push(object);
                 placed = Some(d.objects.len() - 1);
@@ -78,8 +99,7 @@ impl Editor {
         {
             return;
         }
-        let library = self.config.library.borrow();
-        if let Some(object) = instance(&library, carry, d, self.snap_step()) {
+        if let Some(object) = instance(&self.config, carry, d, self.snap_step()) {
             d.objects.push(object);
         }
     }
@@ -196,19 +216,21 @@ impl Editor {
     }
 }
 
-/// The carried object as placed now, its fonts added to `d`. The middle
-/// of the object goes to the pointer; with the grid locked (`step`) the
-/// move is a whole number of grid steps, so what was on the grid stays
-/// on it.
-fn instance(
-    library: &Library,
-    carry: &Carry,
-    d: &mut Drawing,
-    step: Option<f64>,
-) -> Option<Object> {
-    let mut object = library.instance(&carry.name, d)?;
+/// The carried object as placed now, its fonts added to `d`: turned
+/// about its middle, which goes to the pointer. With the grid locked
+/// (`step`) the middle is a grid point, so the turn and the move keep
+/// what was on the grid on it.
+fn instance(config: &Config, carry: &Carry, d: &mut Drawing, step: Option<f64>) -> Option<Object> {
+    let mut object = config.library.borrow().instance(&carry.name, d)?;
     let b = object.bbox()?;
     let middle = snap(Point::new((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2), step);
+    if carry.turns != 0 {
+        edit::linear(
+            &mut object,
+            &Linear::rotation(middle, 90.0 * f64::from(carry.turns)),
+        );
+        edit::rebox(&mut object, &config.typeface(), d.fonts());
+    }
     edit::translate(&mut object, carry.at.x - middle.x, carry.at.y - middle.y);
     Some(object)
 }
@@ -315,6 +337,61 @@ mod tests {
         let steps = |v: i32| f64::from(v - 300) / step;
         let whole = |v: f64| (v - v.round()).abs() < 1e-3;
         assert!(whole(steps(b.x0)) && whole(steps(b.y0)), "{b:?}");
+    }
+
+    /// An editor on a 0.1 in grid in halves, whose library holds `wide`,
+    /// a rectangle three steps by one with its corners on the grid.
+    fn with_wide() -> (Editor, i32) {
+        let mut ed = test_editor();
+        run_str(&mut ed, "GRIDSPACING \"0.1in\"");
+        let step = 2304;
+        let elements = edit::rectangle(Point::new(step, step), Point::new(4 * step, 2 * step));
+        let mut path = Style::default().path(elements);
+        path.bbox = edit::path_bbox(&path);
+        ed.doc.edit(|d| d.objects.push(Object::Path(path)));
+        ed.selection = vec![0];
+        run_str(&mut ed, "LIBADD");
+        typed(&mut ed, "wide");
+        ed.doc.edit(|d| d.objects.clear());
+        ed.selection.clear();
+        (ed, step)
+    }
+
+    #[test]
+    fn r_turns_what_is_being_placed() {
+        let cases = [
+            ("", true),
+            ("r", false),
+            ("R", false),
+            ("rR", true),
+            ("rr", true),
+        ];
+        for (keys, wide) in cases {
+            let (mut ed, _) = with_wide();
+            run_str(&mut ed, "LIBPLACE \"wide\"");
+            keys.chars().for_each(|c| {
+                ed.handle(Input::Char(c));
+            });
+            click(&mut ed, (200, 200), Button::Select);
+            let b = boxes(&ed)[0];
+            assert_eq!(b.x1 - b.x0 > b.y1 - b.y0, wide, "{keys:?}: {b:?}");
+        }
+    }
+
+    #[test]
+    fn turning_on_the_grid_stays_on_the_grid() {
+        let (mut ed, step) = with_wide();
+        run_str(&mut ed, "GRIDLOCK");
+        run_str(&mut ed, "LIBPLACE \"wide\"");
+        ed.handle(Input::Char('r'));
+        click(&mut ed, (313, 177), Button::Select);
+        run_str(&mut ed, "TURN -1");
+        let Object::Path(p) = &ed.doc.drawing.objects[0] else {
+            panic!("the rectangle");
+        };
+        for q in p.elements.iter().flat_map(|e| e.points()) {
+            assert_eq!((q.x % step, q.y % step), (0, 0), "{q:?}");
+        }
     }
 
     #[test]

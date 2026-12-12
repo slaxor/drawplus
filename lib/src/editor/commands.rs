@@ -164,6 +164,11 @@ pub static COMMANDS: &[Command] = &[
         },
     ),
     cmd(
+        "TURN",
+        "Turn what is being placed, else the selection, by a quarter (TURN -1: clockwise)",
+        |ed, call| ed.turn(call.int().unwrap_or(1)),
+    ),
+    cmd(
         "LIBADD",
         "Add the selection to the library under a name",
         |ed, _| ed.library_add(),
