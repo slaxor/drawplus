@@ -10,7 +10,9 @@ const MOUSE: &str = "\
 Mouse: Select (left), Menu (middle), Adjust (right), as on RISC OS.
   Menu anywhere opens the window menu; Adjust on an entry keeps it open.
   Select tool: click selects, drag moves, Adjust adds or removes objects,
-  dragging empty space selects what lies inside, the corner handle scales.
+  dragging empty space selects what lies inside. The handle at the bottom
+  right scales, the one at the top right rotates (in 15 degree steps while
+  the grid is locked).
   Lines and curves: Select adds points; Adjust, Return or a double click
   ends; Escape abandons. Rectangles and ellipses: click two corners.
   Text: click, type, Return.

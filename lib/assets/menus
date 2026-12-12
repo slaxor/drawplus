@@ -193,6 +193,11 @@
 	"To back"		TOBACK
 
 .Transform "Transform"
+	"Rotate..."		ROTATE
+	"Rotate +90"		ROTATE 90
+	"Rotate -90"		ROTATE -90
+	"Rotate 180"		ROTATE 180
+	-
 	"Flip horizontally"		FLIP "Horizontal"
 	"Flip vertically"		FLIP "Vertical"
 	-

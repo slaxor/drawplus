@@ -9,14 +9,17 @@ use wimp::palette::{BLACK, GREY1, GREY2, GREY4, RED, WHITE};
 
 use super::{Action, Editor, frame_marching};
 use crate::drawfile::{Bbox, Drawing, Object, Point};
-use crate::edit::{self, Scale};
+use crate::edit::{self, Linear, Scale};
 use crate::style;
 
 /// Width of the toolbox at the left of the work area.
 pub(super) const TOOLBOX_W: i32 = 34;
 const BUTTON: i32 = 30;
-/// Side of the scale handle at a selection's bottom right corner.
+/// Side of the scale handle (bottom right of a selection) and the rotate
+/// handle (top right).
 const HANDLE: i32 = 7;
+/// Rotation snaps to this many degrees while the grid is locked.
+const ANGLE_STEP: f64 = 15.0;
 /// How close to an object a click must be, in pixels.
 const SLOP_PX: f64 = 3.0;
 
@@ -67,7 +70,7 @@ impl Tool {
     /// What the mouse does, for the status line.
     pub(super) fn hint(self) -> &'static str {
         match self {
-            Tool::Select => "Select: pick/drag; Adjust: add to selection; corner handle scales",
+            Tool::Select => "Select: pick/drag; Adjust: add/remove; handles: scale, rotate",
             Tool::Line | Tool::Polygon | Tool::Curve | Tool::ClosedCurve => {
                 "Select adds points; Adjust, Return or double-click ends; Escape abandons"
             }
@@ -195,6 +198,12 @@ pub(super) enum Drag {
     Scale {
         anchor: Point,
         start: Bbox,
+        from: Point,
+        to: Point,
+    },
+    /// Rotating the selection about `centre` with its top right handle.
+    Rotate {
+        centre: Point,
         from: Point,
         to: Point,
     },
@@ -326,7 +335,19 @@ impl Editor {
         let p = self.to_draw(x, y);
         if let Some(b) = self.selection_box()
             && button == Button::Select
-            && self.handle_rect(b).contains(x, y)
+            && self.rotate_handle(b).contains(x, y)
+        {
+            let centre = Point::new((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+            self.drag = Some(Drag::Rotate {
+                centre,
+                from: p,
+                to: p,
+            });
+            return Action::None;
+        }
+        if let Some(b) = self.selection_box()
+            && button == Button::Select
+            && self.scale_handle(b).contains(x, y)
         {
             self.drag = Some(Drag::Scale {
                 anchor: Point::new(b.x0, b.y1),
@@ -370,7 +391,9 @@ impl Editor {
         let (p, snapped) = (self.to_draw(x, y), self.point_at(x, y));
         match &mut self.drag {
             Some(Drag::Move { to, .. }) => *to = snapped,
-            Some(Drag::Scale { to, .. } | Drag::Band { to, .. }) => *to = p,
+            Some(Drag::Scale { to, .. } | Drag::Rotate { to, .. } | Drag::Band { to, .. }) => {
+                *to = p;
+            }
             Some(Drag::Slider { .. }) | None => match self.pending {
                 Some(Pending::Points { .. } | Pending::Corners { .. }) => {
                     self.set_pending_point(snapped);
@@ -411,6 +434,10 @@ impl Editor {
                 let selected = self.selection.clone();
                 let config = std::rc::Rc::clone(&self.config);
                 self.doc.edit(|d| scale_objects(d, &selected, &s, &config));
+            }
+            Drag::Rotate { centre, from, to } => {
+                let degrees = self.angle(centre, from, to);
+                return self.rotate_selection(centre, degrees);
             }
             Drag::Band { from, to } => {
                 let band = Bbox::new(
@@ -569,7 +596,10 @@ impl Editor {
 
     /// Whether a drag changes how objects look while it lasts.
     pub(super) fn drag_moves_objects(&self) -> bool {
-        matches!(self.drag, Some(Drag::Move { .. } | Drag::Scale { .. }))
+        matches!(
+            self.drag,
+            Some(Drag::Move { .. } | Drag::Scale { .. } | Drag::Rotate { .. })
+        )
     }
 
     /// Applies a move or scale in progress to `d`.
@@ -589,7 +619,55 @@ impl Editor {
                 let s = scaling(anchor, start, from, to);
                 scale_objects(d, &self.selection, &s, &self.config);
             }
+            Some(Drag::Rotate { centre, from, to }) => {
+                let l = Linear::rotation(centre, self.angle(centre, from, to));
+                linear_objects(d, &self.selection, &l, &self.config);
+            }
             _ => {}
+        }
+    }
+
+    /// The angle in degrees the pointer turned about `centre`, in steps
+    /// while the grid is locked.
+    pub(super) fn angle(&self, centre: Point, from: Point, to: Point) -> f64 {
+        let at = |p: Point| f64::from(p.y - centre.y).atan2(f64::from(p.x - centre.x));
+        let degrees = (at(to) - at(from)).to_degrees();
+        let degrees = (degrees + 540.0).rem_euclid(360.0) - 180.0;
+        if self.options.grid_locked {
+            (degrees / ANGLE_STEP).round() * ANGLE_STEP
+        } else {
+            degrees
+        }
+    }
+
+    /// Rotates the selection by `degrees` about `centre`.
+    pub(super) fn rotate_selection(&mut self, centre: Point, degrees: f64) -> Action {
+        if self.selection.is_empty() {
+            return self.say("Nothing selected");
+        }
+        if degrees.rem_euclid(360.0) == 0.0 {
+            return Action::Redraw;
+        }
+        let l = Linear::rotation(centre, degrees);
+        self.transform_selection(&l)
+    }
+
+    /// Rotates or mirrors the selection with `l`.
+    pub(super) fn transform_selection(&mut self, l: &Linear) -> Action {
+        let selected = self.selection.clone();
+        let config = std::rc::Rc::clone(&self.config);
+        self.doc.edit(|d| linear_objects(d, &selected, l, &config));
+        Action::Redraw
+    }
+
+    /// What a rotation in progress has turned so far, for the status line.
+    pub(super) fn drag_status(&self) -> Option<String> {
+        match self.drag {
+            Some(Drag::Rotate { centre, from, to }) => Some(format!(
+                "Rotate by {:.1} degrees",
+                self.angle(centre, from, to)
+            )),
+            _ => None,
         }
     }
 
@@ -602,20 +680,29 @@ impl Editor {
             .reduce(Bbox::union)
     }
 
-    fn handle_rect(&self, b: Bbox) -> Rect {
+    fn scale_handle(&self, b: Bbox) -> Rect {
         let r = self.window_box(b);
         Rect::new(r.right() - HANDLE, r.bottom() - HANDLE, HANDLE, HANDLE)
     }
 
-    /// Selection boxes, the scale handle, the band and the text caret.
+    fn rotate_handle(&self, b: Bbox) -> Rect {
+        let r = self.window_box(b);
+        Rect::new(r.right() - HANDLE, r.y, HANDLE, HANDLE)
+    }
+
+    /// Selection boxes, the handles, the band and the text caret.
     pub(super) fn draw_overlays(&self, canvas: &mut Canvas) {
         let clip = self.drawing_rect();
         if let Some(b) = self.selection_box() {
             frame_marching(canvas, self.window_box(b), clip);
-            let h = self.handle_rect(b);
-            if clip.contains(h.x, h.y) {
-                canvas.fill(h, BLACK);
-                canvas.frame(h, WHITE);
+            let (scale, rotate) = (self.scale_handle(b), self.rotate_handle(b));
+            if clip.contains(scale.x, scale.y) {
+                canvas.fill(scale, BLACK);
+                canvas.frame(scale, WHITE);
+            }
+            if clip.contains(rotate.x, rotate.y) {
+                canvas.fill(rotate, WHITE);
+                canvas.frame(rotate, BLACK);
             }
         }
         if let Some(Drag::Band { from, to }) = self.drag {
@@ -668,6 +755,14 @@ fn scale_objects(d: &mut Drawing, selected: &[usize], s: &Scale, config: &crate:
     let table = d.fonts().cloned();
     for &i in selected {
         edit::scale(&mut d.objects[i], s);
+        edit::rebox(&mut d.objects[i], &config.typeface(), table.as_ref());
+    }
+}
+
+fn linear_objects(d: &mut Drawing, selected: &[usize], l: &Linear, config: &crate::config::Config) {
+    let table = d.fonts().cloned();
+    for &i in selected {
+        edit::linear(&mut d.objects[i], l);
         edit::rebox(&mut d.objects[i], &config.typeface(), table.as_ref());
     }
 }
@@ -790,6 +885,47 @@ mod tests {
         assert!(ed.doc.undo());
         let b = ed.window_box(paths(&ed)[0].bbox);
         assert_eq!((b.x, b.y), (100, 100), "undone");
+    }
+
+    #[test]
+    fn the_top_right_handle_rotates() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Rectangle\"");
+        press(&mut ed, (100, 100), Button::Select);
+        press(&mut ed, (200, 150), Button::Select);
+        run_str(&mut ed, "TOOL \"Select\"");
+        press(&mut ed, (150, 125), Button::Select);
+        ed.handle(Input::Release {
+            button: Button::Select,
+        });
+        let b = ed.window_box(paths(&ed)[0].bbox);
+        let (cx, cy) = (b.x + b.w / 2, b.y + b.h / 2);
+        let handle = (b.right() - 2, b.y + 2);
+        press(&mut ed, handle, Button::Select);
+        let quarter_turn = (cx - (handle.1 - cy), cy + (handle.0 - cx));
+        ed.handle(Input::Motion {
+            x: quarter_turn.0,
+            y: quarter_turn.1,
+        });
+        assert!(ed.drag_status().is_some_and(|s| s.starts_with("Rotate by")));
+        ed.handle(Input::Release {
+            button: Button::Select,
+        });
+        let r = ed.window_box(paths(&ed)[0].bbox);
+        assert!((r.w - 50).abs() <= 2 && (r.h - 100).abs() <= 2, "{r:?}");
+        assert!((r.x + r.w / 2 - cx).abs() <= 1 && (r.y + r.h / 2 - cy).abs() <= 1);
+    }
+
+    #[test]
+    fn angles_snap_while_the_grid_is_locked() {
+        let mut ed = test_editor();
+        let c = Point::new(0, 0);
+        let (from, to) = (Point::new(100, 0), Point::new(100, 40));
+        let free = ed.angle(c, from, to);
+        assert!((free - 21.8).abs() < 0.1, "{free}");
+        run_str(&mut ed, "GRIDLOCK");
+        assert_eq!(ed.angle(c, from, to), 15.0);
+        assert_eq!(ed.angle(c, Point::new(0, -100), Point::new(0, 100)), -180.0);
     }
 
     #[test]

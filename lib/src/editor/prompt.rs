@@ -12,6 +12,7 @@ use super::{Action, Editor};
 pub(super) enum Ask {
     SaveAs,
     Open,
+    Rotate,
     ConfirmClose,
 }
 
@@ -26,6 +27,7 @@ impl Prompt {
         match self.ask {
             Ask::SaveAs => "Save as: ".into(),
             Ask::Open => "Open: ".into(),
+            Ask::Rotate => "Rotate by degrees (anticlockwise): ".into(),
             Ask::ConfirmClose => "Drawing modified, discard changes? (y/n) ".into(),
         }
     }
@@ -84,6 +86,13 @@ impl Editor {
                 self.save()
             }
             Ask::Open => Action::Open(path),
+            Ask::Rotate => match (text.trim().parse::<f64>(), self.selection_box()) {
+                (Ok(degrees), Some(b)) => {
+                    self.rotate_selection(super::commands::centre(b), degrees)
+                }
+                (Err(_), _) => self.say(format!("Not an angle: {text}")),
+                (_, None) => self.say("Nothing selected"),
+            },
             Ask::ConfirmClose => Action::Redraw,
         }
     }

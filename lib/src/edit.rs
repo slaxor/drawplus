@@ -1,7 +1,7 @@
 //! Changing objects: moving, scaling, recomputing bounding boxes, and
 //! building new paths for the drawing tools.
 
-use crate::drawfile::{Bbox, Element, FontTable, Object, Opaque, Path, Point, Text};
+use crate::drawfile::{Bbox, Element, FontTable, Object, Opaque, Path, Point, Text, Transform};
 use crate::render::Typeface;
 use crate::text;
 
@@ -121,6 +121,85 @@ pub fn scale(object: &mut Object, s: &Scale) {
         Object::Group(g) => g.objects.iter_mut().for_each(|o| scale(o, s)),
         Object::Tagged(t) => scale(&mut t.object, s),
         Object::Opaque(o) if o.kind == 5 => o.bbox = s.bbox(o.bbox),
+        Object::Opaque(_) | Object::FontTable(_) => {}
+    }
+}
+
+/// A linear map about `centre` in Draw's matrix order: `x' = a·x + c·y`,
+/// `y' = b·x + d·y` for `[a, b, c, d]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Linear {
+    pub centre: Point,
+    pub m: [f64; 4],
+}
+
+impl Linear {
+    /// Rotation by `degrees`, anticlockwise.
+    pub fn rotation(centre: Point, degrees: f64) -> Linear {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        Linear {
+            centre,
+            m: [cos, sin, -sin, cos],
+        }
+    }
+
+    /// Mirroring left to right (`horizontal`) or top to bottom.
+    pub fn mirror(centre: Point, horizontal: bool) -> Linear {
+        let m = if horizontal {
+            [-1.0, 0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0, -1.0]
+        };
+        Linear { centre, m }
+    }
+
+    fn point(&self, p: Point) -> Point {
+        let [a, b, c, d] = self.m;
+        let (x, y) = (
+            f64::from(p.x - self.centre.x),
+            f64::from(p.y - self.centre.y),
+        );
+        Point::new(
+            self.centre.x + (a * x + c * y).round() as i32,
+            self.centre.y + (b * x + d * y).round() as i32,
+        )
+    }
+
+    /// The text matrix `m` followed by this map.
+    fn compose(&self, m: Transform) -> Option<Transform> {
+        let fixed = |v: i32| f64::from(v) / 65536.0;
+        let [ma, mb, mc, md] = [m.0[0], m.0[1], m.0[2], m.0[3]].map(fixed);
+        let [la, lb, lc, ld] = self.m;
+        let product = [
+            la * ma + lc * mb,
+            lb * ma + ld * mb,
+            la * mc + lc * md,
+            lb * mc + ld * md,
+        ];
+        let [a, b, c, d] = product.map(|v| (v * 65536.0).round() as i32);
+        let t = Transform([a, b, c, d, 0, 0]);
+        (t != Transform::IDENTITY).then_some(t)
+    }
+}
+
+/// Rotates or mirrors paths and text, also inside groups; text becomes
+/// transformed text. Sprites, text areas and JPEGs stay as they are.
+/// Bounding boxes are left for [`rebox`].
+pub fn linear(object: &mut Object, l: &Linear) {
+    match object {
+        Object::Path(p) => {
+            p.elements
+                .iter_mut()
+                .for_each(|e| *e = e.map(|q| l.point(q)));
+        }
+        Object::Text(t) => {
+            let m = t.transform.unwrap_or(Transform::IDENTITY);
+            let start = Point::new(t.origin.x + m.0[4], t.origin.y + m.0[5]);
+            t.origin = l.point(start);
+            t.transform = l.compose(m);
+        }
+        Object::Group(g) => g.objects.iter_mut().for_each(|o| linear(o, l)),
+        Object::Tagged(t) => linear(&mut t.object, l),
         Object::Opaque(_) | Object::FontTable(_) => {}
     }
 }
@@ -262,7 +341,7 @@ pub fn ellipse(a: Point, b: Point) -> Vec<Element> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drawfile::{Colour, Group};
+    use crate::drawfile::{Colour, Group, Transform};
 
     fn line(points: &[(i32, i32)], width: u32) -> Path {
         let points: Vec<Point> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
@@ -354,6 +433,101 @@ mod tests {
             unreachable!("still a path")
         };
         assert_eq!(p.elements[1], Element::Line(Point::new(200, 150)));
+    }
+
+    #[test]
+    fn rotation_and_mirroring_move_points_about_the_centre() {
+        let c = Point::new(100, 100);
+        let cases = [
+            (
+                Linear::rotation(c, 90.0),
+                Point::new(200, 100),
+                Point::new(100, 200),
+            ),
+            (
+                Linear::rotation(c, -90.0),
+                Point::new(200, 100),
+                Point::new(100, 0),
+            ),
+            (
+                Linear::rotation(c, 180.0),
+                Point::new(150, 120),
+                Point::new(50, 80),
+            ),
+            (
+                Linear::mirror(c, true),
+                Point::new(150, 120),
+                Point::new(50, 120),
+            ),
+            (
+                Linear::mirror(c, false),
+                Point::new(150, 120),
+                Point::new(150, 80),
+            ),
+        ];
+        for (l, from, want) in cases {
+            assert_eq!(l.point(from), want, "{l:?}");
+        }
+    }
+
+    fn text_at(origin: Point, transform: Option<Transform>) -> Object {
+        Object::Text(Text {
+            bbox: Bbox::default(),
+            transform,
+            font_flags: 0,
+            colour: Colour::BLACK,
+            background: Colour::WHITE,
+            style: 0,
+            size: (6400, 6400),
+            origin,
+            text: b"a".to_vec(),
+        })
+    }
+
+    #[test]
+    fn text_gets_a_matrix_with_the_offset_moved_to_the_origin() {
+        let c = Point::new(0, 0);
+        let quarter = Transform([0, 0x10000, -0x10000, 0, 0, 0]);
+        let cases = [
+            (
+                None,
+                Linear::rotation(c, 90.0),
+                Point::new(0, 100),
+                Some(quarter),
+            ),
+            (
+                Some(quarter),
+                Linear::rotation(c, -90.0),
+                Point::new(0, -100),
+                None,
+            ),
+            (
+                Some(Transform([0x10000, 0, 0, 0x10000, 50, 0])),
+                Linear::rotation(c, 180.0),
+                Point::new(-150, 0),
+                Some(Transform([-0x10000, 0, 0, -0x10000, 0, 0])),
+            ),
+            (
+                None,
+                Linear::mirror(c, true),
+                Point::new(-100, 0),
+                Some(Transform([-0x10000, 0, 0, 0x10000, 0, 0])),
+            ),
+        ];
+        for (before, l, origin, transform) in cases {
+            let mut o = text_at(Point::new(100, 0), before);
+            linear(&mut o, &l);
+            assert_eq!(o, text_at(origin, transform), "{before:?} {l:?}");
+        }
+    }
+
+    #[test]
+    fn four_quarter_turns_restore_text() {
+        let start = text_at(Point::new(123, 456), None);
+        let mut o = start.clone();
+        let l = Linear::rotation(Point::new(10, 20), 90.0);
+        (0..4).for_each(|_| linear(&mut o, &l));
+        assert_eq!(o, start);
     }
 
     #[test]

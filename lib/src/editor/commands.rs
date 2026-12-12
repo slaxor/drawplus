@@ -10,7 +10,7 @@ use super::prompt::Ask;
 use super::tools::Tool;
 use super::{Action, Editor};
 use crate::drawfile::{Bbox, Cap, Colour, Group, Join, Object, Point};
-use crate::edit::{self, Scale};
+use crate::edit::{self, Linear, Scale};
 use crate::style::{self, Change, POINT};
 use crate::view::mm;
 
@@ -169,12 +169,24 @@ pub static COMMANDS: &[Command] = &[
         "FLIP",
         "Mirror the selection: Horizontal or Vertical",
         |ed, call| {
-            let (sx, sy) = match call.str() {
-                Some("Horizontal") => (-1.0, 1.0),
-                Some("Vertical") => (1.0, -1.0),
+            let horizontal = match call.str() {
+                Some("Horizontal") => true,
+                Some("Vertical") => false,
                 _ => return ed.say("FLIP needs \"Horizontal\" or \"Vertical\""),
             };
-            transform_selection(ed, sx, sy)
+            let Some(b) = ed.selection_box() else {
+                return ed.say("Nothing selected");
+            };
+            ed.transform_selection(&Linear::mirror(centre(b), horizontal))
+        },
+    ),
+    cmd(
+        "ROTATE",
+        "Rotate the selection anticlockwise by degrees; asks without one",
+        |ed, call| match (call.int(), ed.selection_box()) {
+            (_, None) => ed.say("Nothing selected"),
+            (Some(degrees), Some(b)) => ed.rotate_selection(centre(b), degrees as f64),
+            (None, Some(_)) => ed.ask(Ask::Rotate, ""),
         },
     ),
     cmd(
@@ -183,7 +195,7 @@ pub static COMMANDS: &[Command] = &[
         |ed, call| match call.int().filter(|&p| p > 0) {
             Some(p) => {
                 let f = p as f64 / 100.0;
-                transform_selection(ed, f, f)
+                magnify_selection(ed, f)
             }
             None => ed.say("MAGNIFY needs a percentage"),
         },
@@ -537,15 +549,15 @@ fn restack(ed: &mut Editor, front: bool) -> Action {
     Action::Redraw
 }
 
-/// Scales the selection about its centre.
-fn transform_selection(ed: &mut Editor, sx: f64, sy: f64) -> Action {
+/// Scales the selection about its centre by `f`.
+fn magnify_selection(ed: &mut Editor, f: f64) -> Action {
     let Some(b) = ed.selection_box() else {
         return ed.say("Nothing selected");
     };
     let s = Scale {
         anchor: centre(b),
-        sx,
-        sy,
+        sx: f,
+        sy: f,
     };
     let selected = ed.selection.clone();
     let config = Rc::clone(&ed.config);
@@ -559,7 +571,8 @@ fn transform_selection(ed: &mut Editor, sx: f64, sy: f64) -> Action {
     Action::Redraw
 }
 
-fn centre(b: Bbox) -> Point {
+/// The middle of `b`, which rotation and mirroring keep in place.
+pub(super) fn centre(b: Bbox) -> Point {
     Point::new((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)
 }
 
@@ -699,6 +712,75 @@ mod tests {
         run_str(&mut ed, "MAGNIFY 200");
         let b = path(&ed, 0).bbox;
         assert_eq!((b.x1 - b.x0, centre(b)), (20_000, centre(before)));
+    }
+
+    #[test]
+    fn rotate_turns_paths_and_text_about_the_selection_centre() {
+        let mut ed = with_rectangles(1);
+        ed.selection = vec![0];
+        let before = path(&ed, 0).bbox;
+        run_str(&mut ed, "ROTATE 90");
+        let b = path(&ed, 0).bbox;
+        assert_eq!(
+            (b.x1 - b.x0, b.y1 - b.y0, centre(b)),
+            (10_000, 10_000, centre(before))
+        );
+        run_str(&mut ed, "TOOL \"Text\"");
+        ed.pending = Some(super::super::tools::Pending::Text {
+            origin: Point::new(1000, 1000),
+            text: b"ab".to_vec(),
+        });
+        ed.finish_pending();
+        let last = ed.doc.drawing.objects.len() - 1;
+        ed.selection = vec![last];
+        run_str(&mut ed, "ROTATE -90");
+        let Object::Text(t) = &ed.doc.drawing.objects[last] else {
+            panic!("text is last")
+        };
+        assert_eq!(
+            t.transform.map(|m| m.0),
+            Some([0, -0x10000, 0x10000, 0, 0, 0])
+        );
+        assert!(
+            t.bbox.y1 - t.bbox.y0 > t.bbox.x1 - t.bbox.x0,
+            "turned upright: {:?}",
+            t.bbox
+        );
+    }
+
+    #[test]
+    fn rotate_without_an_angle_asks() {
+        let mut ed = with_rectangles(1);
+        ed.selection = vec![0];
+        run_str(&mut ed, "ROTATE");
+        "45".chars().for_each(|c| {
+            ed.handle(wimp::input::Input::Char(c));
+        });
+        ed.handle(wimp::input::Input::Key(wimp::keymap::Stroke::plain(
+            wimp::keymap::Key::Return,
+        )));
+        let b = path(&ed, 0).bbox;
+        assert!(
+            b.x1 - b.x0 > 14_000,
+            "a square turned by 45 degrees is wider: {b:?}"
+        );
+    }
+
+    #[test]
+    fn mirrored_text_gets_a_matrix() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Text\"");
+        ed.pending = Some(super::super::tools::Pending::Text {
+            origin: Point::new(1000, 1000),
+            text: b"ab".to_vec(),
+        });
+        ed.finish_pending();
+        ed.selection = vec![1];
+        run_str(&mut ed, "FLIP \"Horizontal\"");
+        let Object::Text(t) = &ed.doc.drawing.objects[1] else {
+            panic!("text stays at 1")
+        };
+        assert_eq!(t.transform.map(|m| m.0[0]), Some(-0x10000));
     }
 
     #[test]

@@ -33,7 +33,7 @@ use tools::{Drag, Pending, Tool};
 const WINDOW_MENU: &str = "Draw.Window";
 const PAPER_EDGE: u32 = 0x00AA_AAAA;
 const OUTSIDE_PAPER: u32 = 0x00DD_DDDD;
-const GRID_DOT: u32 = 0x0077_99CC;
+const GRID_DOT: u32 = 0x0044_66AA;
 
 /// What the front end has to do after an input was handled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -453,8 +453,10 @@ impl Editor {
         for gx in (start(first.x)..=last.x).step_by(step as usize) {
             for gy in (start(first.y)..=last.y).step_by(step as usize) {
                 let (x, y) = self.to_window(Point::new(gx, gy));
-                if clip.contains(x, y) {
-                    canvas.put(x, y, GRID_DOT);
+                for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    if clip.contains(x + dx, y + dy) {
+                        canvas.put(x + dx, y + dy, GRID_DOT);
+                    }
                 }
             }
         }
@@ -476,6 +478,7 @@ impl Editor {
         let help = self
             .popups
             .hover_help(&self.menu_context(&config))
+            .or_else(|| self.drag_status())
             .or_else(|| self.message.clone())
             .unwrap_or_else(|| self.tool.hint().into());
         font.draw_str(canvas, x, y, &help, BLACK);
