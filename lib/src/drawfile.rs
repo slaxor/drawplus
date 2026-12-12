@@ -162,6 +162,9 @@ pub struct Dash {
 /// A path object.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Path {
+    /// The object type word above its low byte: the DrawPlus layer in
+    /// bits 0 to 4, other programs' flags above.
+    pub high: u32,
     pub bbox: Bbox,
     pub fill: Colour,
     pub outline: Colour,
@@ -236,6 +239,9 @@ impl Transform {
 /// A text object, possibly transformed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Text {
+    /// The object type word above its low byte: the DrawPlus layer in
+    /// bits 0 to 4, other programs' flags above.
+    pub high: u32,
     pub bbox: Bbox,
     /// Present for transformed text objects (type 12).
     pub transform: Option<Transform>,
@@ -270,6 +276,9 @@ impl Text {
 /// A group of objects.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
+    /// The object type word above its low byte: the DrawPlus layer in
+    /// bits 0 to 4, other programs' flags above.
+    pub high: u32,
     pub bbox: Bbox,
     /// Twelve bytes, space padded.
     pub name: [u8; 12],
@@ -279,6 +288,9 @@ pub struct Group {
 /// An object with a tag word and extra data from another program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tagged {
+    /// The object type word above its low byte: the DrawPlus layer in
+    /// bits 0 to 4, other programs' flags above.
+    pub high: u32,
     pub bbox: Bbox,
     pub tag: u32,
     pub object: Box<Object>,
@@ -288,6 +300,9 @@ pub struct Tagged {
 /// An object kept as it was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opaque {
+    /// The object type word above its low byte: the DrawPlus layer in
+    /// bits 0 to 4, other programs' flags above.
+    pub high: u32,
     pub kind: u32,
     pub bbox: Bbox,
     /// Everything after the object header.
@@ -320,6 +335,40 @@ pub enum Object {
 }
 
 impl Object {
+    /// The object type word above its low byte, 0 for the font table.
+    pub fn high(&self) -> u32 {
+        match self {
+            Object::FontTable(_) => 0,
+            Object::Text(t) => t.high,
+            Object::Path(p) => p.high,
+            Object::Group(g) => g.high,
+            Object::Tagged(t) => t.high,
+            Object::Opaque(o) => o.high,
+        }
+    }
+
+    /// Sets the object type word above its low byte.
+    pub fn set_high(&mut self, high: u32) {
+        match self {
+            Object::FontTable(_) => {}
+            Object::Text(t) => t.high = high,
+            Object::Path(p) => p.high = high,
+            Object::Group(g) => g.high = high,
+            Object::Tagged(t) => t.high = high,
+            Object::Opaque(o) => o.high = high,
+        }
+    }
+
+    /// The DrawPlus layer, 0 to 31.
+    pub fn layer(&self) -> u8 {
+        (self.high() & 0x1F) as u8
+    }
+
+    /// Moves the object to DrawPlus layer `layer` (0 to 31).
+    pub fn set_layer(&mut self, layer: u8) {
+        self.set_high(self.high() & !0x1F | u32::from(layer & 0x1F));
+    }
+
     /// The bounding box; `None` for the font table.
     pub fn bbox(&self) -> Option<Bbox> {
         match self {
@@ -491,6 +540,7 @@ impl Drawing {
                 self.objects.insert(
                     at,
                     Object::Opaque(Opaque {
+                        high: 0,
                         kind: Options::KIND,
                         bbox: Bbox::default(),
                         data,
@@ -600,7 +650,8 @@ impl Reader<'_> {
     }
 
     fn object(&self, at: usize, end: usize) -> Result<(Object, usize), Error> {
-        let kind = self.word(at)?;
+        let word = self.word(at)?;
+        let kind = word & 0xFF;
         let size = self.word(at + 4)? as usize;
         let min = if kind == FONT_TABLE {
             8
@@ -617,17 +668,21 @@ impl Reader<'_> {
             TRANSFORMED_TEXT => Object::Text(self.text(at, body, true)?),
             PATH => Object::Path(self.path(at, body)?),
             GROUP => Object::Group(Group {
+                high: 0,
                 bbox: self.bbox(at + 8)?,
                 name: self.array12(body.start)?,
                 objects: self.objects(body.start + 12, body.end)?,
             }),
             TAGGED => Object::Tagged(self.tagged(at, body)?),
             _ => Object::Opaque(Opaque {
+                high: 0,
                 kind,
                 bbox: self.bbox(at + 8)?,
                 data: self.bytes[body].to_vec(),
             }),
         };
+        let mut object = object;
+        object.set_high(word >> 8);
         Ok((object, size))
     }
 
@@ -671,6 +726,7 @@ impl Reader<'_> {
             p += 28;
         }
         Ok(Text {
+            high: 0,
             bbox: self.bbox(at + 8)?,
             transform,
             font_flags,
@@ -700,6 +756,7 @@ impl Reader<'_> {
             p += 8 + 4 * count;
         }
         Ok(Path {
+            high: 0,
             bbox: self.bbox(at + 8)?,
             fill: Colour(self.word(body.start)?),
             outline: Colour(self.word(body.start + 4)?),
@@ -734,6 +791,7 @@ impl Reader<'_> {
         let tag = self.word(body.start)?;
         let (object, size) = self.object(body.start + 4, body.end)?;
         Ok(Tagged {
+            high: 0,
             bbox: self.bbox(at + 8)?,
             tag,
             object: Box::new(object),
@@ -819,19 +877,19 @@ impl Writer {
                 } else {
                     TEXT
                 };
-                self.framed(kind, Some(t.bbox), |w| w.text(t));
+                self.framed(kind | t.high << 8, Some(t.bbox), |w| w.text(t));
             }
-            Object::Path(p) => self.framed(PATH, Some(p.bbox), |w| w.path(p)),
-            Object::Group(g) => self.framed(GROUP, Some(g.bbox), |w| {
+            Object::Path(p) => self.framed(PATH | p.high << 8, Some(p.bbox), |w| w.path(p)),
+            Object::Group(g) => self.framed(GROUP | g.high << 8, Some(g.bbox), |w| {
                 w.bytes.extend_from_slice(&g.name);
                 g.objects.iter().for_each(|o| w.object(o));
             }),
-            Object::Tagged(t) => self.framed(TAGGED, Some(t.bbox), |w| {
+            Object::Tagged(t) => self.framed(TAGGED | t.high << 8, Some(t.bbox), |w| {
                 w.word(t.tag);
                 w.object(&t.object);
                 w.bytes.extend_from_slice(&t.extra);
             }),
-            Object::Opaque(o) => self.framed(o.kind, Some(o.bbox), |w| {
+            Object::Opaque(o) => self.framed(o.kind | o.high << 8, Some(o.bbox), |w| {
                 w.bytes.extend_from_slice(&o.data);
             }),
         }
@@ -885,6 +943,7 @@ mod tests {
 
     fn square(fill: Colour) -> Path {
         Path {
+            high: 0,
             bbox: Bbox::new(0, 0, 1000, 1000),
             fill,
             outline: Colour::BLACK,
@@ -906,6 +965,7 @@ mod tests {
 
     fn sample() -> Drawing {
         let text = Text {
+            high: 0,
             bbox: Bbox::new(0, 0, 9000, 6400),
             transform: None,
             font_flags: 0,
@@ -937,6 +997,7 @@ mod tests {
                 ])),
                 Object::Text(text),
                 Object::Group(Group {
+                    high: 0,
                     bbox: Bbox::new(0, 0, 1000, 1000),
                     name: *b"shapes      ",
                     objects: vec![
@@ -945,12 +1006,14 @@ mod tests {
                     ],
                 }),
                 Object::Tagged(Tagged {
+                    high: 0,
                     bbox: Bbox::new(0, 0, 9000, 6400),
                     tag: 0x1234,
                     object: Box::new(Object::Text(turned)),
                     extra: vec![1, 2, 3, 4],
                 }),
                 Object::Opaque(Opaque {
+                    high: 0,
                     kind: 5,
                     bbox: Bbox::new(1, 2, 3, 4),
                     data: vec![9; 16],
@@ -1089,6 +1152,26 @@ mod tests {
             &d.objects[1],
             Object::Opaque(Opaque { kind: 11, .. })
         ));
+    }
+
+    #[test]
+    fn layers_and_flags_live_above_the_type_byte() {
+        let mut d = sample();
+        d.objects[1].set_layer(2);
+        d.objects[4].set_high(0x0103);
+        let bytes = write(&d);
+        let word = |at: usize| {
+            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+        };
+        let text_at = HEADER_LEN + word(HEADER_LEN + 4) as usize;
+        assert_eq!(word(text_at), 0x201, "text on layer 2");
+        let back = parse(&bytes).expect("parses");
+        assert_eq!(back, d);
+        assert_eq!((back.objects[1].layer(), back.objects[4].layer()), (2, 3));
+        let Object::Opaque(o) = &back.objects[4] else {
+            panic!("sprite stays opaque")
+        };
+        assert_eq!((o.kind, o.high), (5, 0x0103));
     }
 
     #[test]

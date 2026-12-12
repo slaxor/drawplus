@@ -24,7 +24,8 @@ use wimp::popups::{MenuContext, MenuEvent, Popups};
 
 use crate::config::Config;
 use crate::document::Document;
-use crate::drawfile::{Bbox, Drawing, Options, Point, UNITS_PER_INCH};
+use crate::drawfile::{Bbox, Drawing, Object, Options, Point, UNITS_PER_INCH};
+use crate::layers::Layers;
 use crate::render;
 use crate::style::Style;
 use crate::view::View;
@@ -84,6 +85,8 @@ pub struct Editor {
     focused: bool,
     /// Paper, grid and zoom settings, saved in the file's options object.
     options: Options,
+    /// Layer names, visibility and the current layer.
+    layers: Layers,
 }
 
 impl Editor {
@@ -109,7 +112,9 @@ impl Editor {
         if let Some(b) = crate::edit::union(&doc.drawing.objects) {
             view.top = view.top.min(b.y1 + crate::view::mm(10));
         }
+        let layers = Layers::from_drawing(&doc.drawing);
         Editor {
+            layers,
             doc,
             config,
             view,
@@ -295,6 +300,12 @@ impl Editor {
         }
     }
 
+    /// Whether the user can pick `o`: selectable and on a layer that is
+    /// shown and not locked.
+    fn pickable(&self, o: &Object) -> bool {
+        crate::edit::selectable(o) && self.layers.usable(o.layer())
+    }
+
     /// The paper the options choose.
     fn paper(&self) -> Bbox {
         crate::view::paper(self.options.paper, self.options.landscape)
@@ -319,8 +330,11 @@ impl Editor {
     /// Saves to the document's file, with the current options.
     fn save(&mut self) -> Action {
         self.options.zoom = self.view.zoom;
-        let added = self.doc.drawing.set_options(&self.options);
-        if let Some(at) = added {
+        let added = [
+            self.doc.drawing.set_options(&self.options),
+            self.layers.store(&mut self.doc.drawing),
+        ];
+        for at in added.into_iter().flatten() {
             self.selection
                 .iter_mut()
                 .filter(|i| **i >= at)
@@ -444,6 +458,7 @@ impl Editor {
             &typeface,
             &mut pixmap.as_mut(),
             self.view.device_transform(s),
+            self.layers.hidden_mask(),
         );
         let mut rgb = vec![0; (w * h) as usize];
         render::to_rgb(pixmap.data(), &mut rgb);

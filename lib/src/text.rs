@@ -178,6 +178,7 @@ mod tests {
 
     fn text(s: &str, transform: Option<Transform>) -> Text {
         Text {
+            high: 0,
             bbox: Bbox::default(),
             transform,
             font_flags: 0,

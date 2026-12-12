@@ -263,6 +263,7 @@ mod tests {
 
     fn path(elements: Vec<Element>) -> Path {
         Path {
+            high: 0,
             bbox: Bbox::default(),
             fill: Colour::NONE,
             outline: Colour::BLACK,

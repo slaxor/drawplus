@@ -11,9 +11,11 @@ use super::tools::Tool;
 use super::{Action, Editor};
 use crate::drawfile::{Bbox, Cap, Colour, Group, Join, Object, Point};
 use crate::edit::{self, Linear, Scale};
+use crate::layers;
 use crate::points::{self, PointRef};
 use crate::style::{self, Change, POINT};
 use crate::view::mm;
+use wimp::menus::{Entry, MenuDef, Submenu};
 
 type Handler = fn(&mut Editor, &Call) -> Action;
 
@@ -62,7 +64,7 @@ pub static COMMANDS: &[Command] = &[
     }),
     cmd("SELECTALL", "Select every object", |ed, _| {
         ed.selection = (0..ed.doc.drawing.objects.len())
-            .filter(|&i| edit::selectable(&ed.doc.drawing.objects[i]))
+            .filter(|&i| ed.pickable(&ed.doc.drawing.objects[i]))
             .collect();
         Action::Redraw
     }),
@@ -294,6 +296,82 @@ pub static COMMANDS: &[Command] = &[
         Action::Redraw
     }),
     cmd(
+        "LAYER",
+        "Put new objects on this layer",
+        |ed, call| match ed.layer_arg(call) {
+            Ok(n) => {
+                ed.layers.current = n;
+                Action::Redraw
+            }
+            Err(action) => action,
+        },
+    ),
+    cmd("LAYERSHOW", "Show or hide a layer", |ed, call| {
+        match ed.layer_arg(call) {
+            Ok(n) => {
+                let hidden = !ed.layers.get(n).hidden;
+                ed.layers.get_mut(n).hidden = hidden;
+                ed.drop_unpickable();
+                Action::Redraw
+            }
+            Err(action) => action,
+        }
+    }),
+    cmd(
+        "LAYERLOCK",
+        "Lock or unlock a layer against selecting",
+        |ed, call| match ed.layer_arg(call) {
+            Ok(n) => {
+                let locked = !ed.layers.get(n).locked;
+                ed.layers.get_mut(n).locked = locked;
+                ed.drop_unpickable();
+                Action::Redraw
+            }
+            Err(action) => action,
+        },
+    ),
+    cmd("LAYERNAME", "Rename a layer", |ed, call| {
+        match ed.layer_arg(call) {
+            Ok(n) => {
+                let name = ed.layers.get(n).name.clone().unwrap_or_default();
+                ed.ask(Ask::LayerName(n), &name)
+            }
+            Err(action) => action,
+        }
+    }),
+    cmd("TOLAYER", "Move the selection to a layer", |ed, call| {
+        let n = match ed.layer_arg(call) {
+            Ok(n) => n,
+            Err(action) => return action,
+        };
+        if ed.selection.is_empty() {
+            return ed.say("Nothing selected");
+        }
+        let selected = ed.selection.clone();
+        ed.doc
+            .edit(|d| selected.iter().for_each(|&i| d.objects[i].set_layer(n)));
+        ed.drop_unpickable();
+        Action::Redraw
+    }),
+    cmd(
+        "LAYERNEW",
+        "Start a new layer and draw on it",
+        |ed, _| match ed.layers.free(&ed.doc.drawing) {
+            Some(n) => {
+                ed.layers.get_mut(n).name = Some(format!("Layer {n}"));
+                ed.layers.current = n;
+                ed.say(format!("New objects go on layer {n}"))
+            }
+            None => ed.say("All 32 layers are in use"),
+        },
+    ),
+    cmd("LAYERSHOWALL", "Show every layer", |ed, _| {
+        for n in 0..layers::COUNT {
+            ed.layers.get_mut(n).hidden = false;
+        }
+        Action::Redraw
+    }),
+    cmd(
         "SCROLL",
         "Scroll: Up, Down, Left, Right, PageUp or PageDown",
         |ed, call| {
@@ -328,6 +406,19 @@ impl Editor {
             };
             action.and(next)
         })
+    }
+
+    /// Drops objects from the selection that can no longer be picked.
+    fn drop_unpickable(&mut self) {
+        let objects = &self.doc.drawing.objects;
+        let keep: Vec<usize> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|&i| objects.get(i).is_some_and(|o| self.pickable(o)))
+            .collect();
+        self.selection = keep;
+        self.editing = self.editing.filter(|e| self.selection.contains(&e.object));
     }
 
     fn after_history(&mut self, done: bool, nothing: &str) -> Action {
@@ -374,6 +465,15 @@ impl MenuHost for Editor {
         match call.name.as_str() {
             "TOOL" => call.str().and_then(Tool::by_name) == Some(self.tool),
             "EDITPATH" => self.editing.is_some(),
+            "LAYER" => call.int() == Some(i64::from(self.layers.current)),
+            "LAYERSHOW" => call
+                .int()
+                .and_then(|n| u8::try_from(n).ok())
+                .is_some_and(|n| !self.layers.get(n).hidden),
+            "LAYERLOCK" => call
+                .int()
+                .and_then(|n| u8::try_from(n).ok())
+                .is_some_and(|n| self.layers.get(n).locked),
             "GRIDSHOW" => self.options.grid_shown,
             "GRIDLOCK" => self.options.grid_locked,
             "PAPER" => call.str().and_then(paper_size) == Some(self.options.paper),
@@ -392,6 +492,67 @@ impl MenuHost for Editor {
             .first()
             .and_then(|c| find(&c.name))
             .map(|c| c.help.to_string())
+    }
+
+    fn dynamic(&self, name: &str) -> Option<MenuDef> {
+        if name == "LAYERS" {
+            return Some(self.layers_menu());
+        }
+        let n: u8 = name.strip_prefix("LAYER")?.parse().ok()?;
+        let entry = |label: &str, command: String| Entry {
+            label: label.into(),
+            command: Some(command),
+            submenu: None,
+            separator_after: false,
+        };
+        Some(MenuDef {
+            title: self.layers.name(n),
+            entries: vec![
+                entry("Show", format!("LAYERSHOW {n}")),
+                entry("Lock", format!("LAYERLOCK {n}")),
+                entry("Rename...", format!("LAYERNAME {n}")),
+                entry("Move selection here", format!("TOLAYER {n}")),
+            ],
+        })
+    }
+}
+
+impl Editor {
+    fn layers_menu(&self) -> MenuDef {
+        let mut entries: Vec<Entry> = self
+            .layers
+            .listed(&self.doc.drawing)
+            .into_iter()
+            .map(|n| Entry {
+                label: format!("{n:>2}  {}", self.layers.name(n)),
+                command: Some(format!("LAYER {n}")),
+                submenu: Some(Submenu::Dynamic(format!("LAYER{n}"))),
+                separator_after: false,
+            })
+            .collect();
+        if let Some(last) = entries.last_mut() {
+            last.separator_after = true;
+        }
+        for (label, command) in [("New layer", "LAYERNEW"), ("Show all", "LAYERSHOWALL")] {
+            entries.push(Entry {
+                label: label.into(),
+                command: Some(command.into()),
+                submenu: None,
+                separator_after: false,
+            });
+        }
+        MenuDef {
+            title: "Layers".into(),
+            entries,
+        }
+    }
+
+    /// The layer a layer command names.
+    fn layer_arg(&mut self, call: &Call) -> Result<u8, Action> {
+        match call.int().and_then(|n| u8::try_from(n).ok()) {
+            Some(n) if n < layers::COUNT => Ok(n),
+            _ => Err(self.say(format!("{} needs a layer from 0 to 31", call.name))),
+        }
     }
 }
 
@@ -555,6 +716,7 @@ fn group(ed: &mut Editor, _: &Call) -> Action {
         d.objects.insert(
             at,
             Object::Group(Group {
+                high: 0,
                 bbox,
                 name: [b' '; 12],
                 objects: members,
@@ -849,6 +1011,95 @@ mod tests {
             panic!("text stays at 1")
         };
         assert_eq!(t.transform.map(|m| m.0[0]), Some(-0x10000));
+    }
+
+    #[test]
+    fn layers_take_new_objects_hide_and_lock() {
+        let mut ed = with_rectangles(2);
+        run_str(&mut ed, "LAYER 3");
+        run_str(&mut ed, "TOOL \"Text\"");
+        ed.pending = Some(super::super::tools::Pending::Text {
+            origin: Point::new(1000, 1000),
+            text: b"ab".to_vec(),
+        });
+        ed.finish_pending();
+        let last = ed.doc.drawing.objects.len() - 1;
+        assert_eq!(ed.doc.drawing.objects[last].layer(), 3);
+        run_str(&mut ed, "TOOL \"Select\"");
+        ed.selection = vec![1];
+        run_str(&mut ed, "TOLAYER 5");
+        assert_eq!(ed.doc.drawing.objects[1].layer(), 5);
+        run_str(&mut ed, "LAYERSHOW 5");
+        assert!(
+            ed.selection.is_empty(),
+            "hidden objects drop out of the selection"
+        );
+        run_str(&mut ed, "SELECTALL");
+        assert!(!ed.selection.contains(&1));
+        run_str(&mut ed, "LAYERLOCK 0");
+        run_str(&mut ed, "SELECTALL");
+        assert_eq!(ed.selection, vec![last], "only the text on layer 3 is free");
+        let calls = wimp::command::parse("LAYERSHOW 5").expect("parses");
+        assert!(!ed.ticked(&calls), "layer 5 is hidden");
+        run_str(&mut ed, "LAYERSHOWALL");
+        assert!(ed.ticked(&calls));
+    }
+
+    #[test]
+    fn layers_menu_lists_used_and_named_layers() {
+        let mut ed = with_rectangles(1);
+        ed.selection = vec![0];
+        run_str(&mut ed, "TOLAYER 4");
+        run_str(&mut ed, "LAYERNAME 4");
+        "Walls".chars().for_each(|c| {
+            ed.handle(wimp::input::Input::Char(c));
+        });
+        ed.handle(wimp::input::Input::Key(wimp::keymap::Stroke::plain(
+            wimp::keymap::Key::Return,
+        )));
+        let labels = |ed: &Editor| -> Vec<String> {
+            ed.dynamic("LAYERS")
+                .expect("layers menu")
+                .entries
+                .into_iter()
+                .map(|e| e.label)
+                .collect()
+        };
+        assert_eq!(labels(&ed)[1], " 4  Walls",);
+        let sub = ed.dynamic("LAYER4").expect("layer submenu");
+        assert_eq!(sub.entries.len(), 4);
+        run_str(&mut ed, "LAYERNEW");
+        assert_eq!(ed.layers.current, 1);
+        assert_eq!(labels(&ed)[..2], [" 1  Layer 1", " 4  Walls"]);
+    }
+
+    #[test]
+    fn layers_are_saved_with_the_drawing() {
+        let path = std::env::temp_dir().join(format!("drawplus-layers-{},aff", std::process::id()));
+        let mut ed = with_rectangles(2);
+        ed.doc.path = Some(path.clone());
+        ed.selection = vec![0];
+        run_str(&mut ed, "TOLAYER 2");
+        run_str(&mut ed, "LAYERSHOW 1");
+        ed.selection = vec![1];
+        run_str(&mut ed, "QUICKSAVE");
+        assert_eq!(
+            ed.selection,
+            vec![3],
+            "options and layer names went in front"
+        );
+        let again = Editor::open(path.clone(), Rc::clone(&ed.config)).expect("opens");
+        std::fs::remove_file(&path).expect("cleanup");
+        assert!(again.layers.get(1).hidden);
+        let layers: Vec<u8> = again
+            .doc
+            .drawing
+            .objects
+            .iter()
+            .filter(|o| edit::selectable(o))
+            .map(Object::layer)
+            .collect();
+        assert_eq!(layers, [2, 0]);
     }
 
     #[test]

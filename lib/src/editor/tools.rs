@@ -365,7 +365,7 @@ impl Editor {
             return Action::None;
         }
         let slop = (SLOP_PX / self.view.k()).round() as i32;
-        let hit = edit::object_at(&self.doc.drawing.objects, p, slop);
+        let hit = edit::object_at_where(&self.doc.drawing.objects, p, slop, |o| self.pickable(o));
         match (hit, button) {
             (Some(i), Button::Adjust) => {
                 match self.selection.iter().position(|&s| s == i) {
@@ -460,7 +460,7 @@ impl Editor {
                     .iter()
                     .enumerate()
                     .filter(|(_, o)| {
-                        edit::selectable(o)
+                        self.pickable(o)
                             && o.bbox().is_some_and(|b| {
                                 band.contains(Point::new(b.x0, b.y0))
                                     && band.contains(Point::new(b.x1, b.y1))
@@ -491,7 +491,8 @@ impl Editor {
             (None, 2) if on_drawing => {
                 let slop = (SLOP_PX / self.view.k()).round() as i32;
                 let objects = &self.doc.drawing.objects;
-                match edit::object_at(objects, self.to_draw(x, y), slop) {
+                match edit::object_at_where(objects, self.to_draw(x, y), slop, |o| self.pickable(o))
+                {
                     Some(i) if matches!(objects[i], Object::Path(_)) => {
                         self.drag = None;
                         self.edit_path(i)
@@ -604,12 +605,14 @@ impl Editor {
             return Action::Redraw;
         };
         let config = std::rc::Rc::clone(&self.config);
+        let layer = self.layers.current;
         self.doc.edit(|d| {
             if is_text {
                 let number = style::font_number(d, &font);
                 style::change_object(&mut object, &style::Change::Font(font), number);
                 edit::rebox(&mut object, &config.typeface(), d.fonts());
             }
+            object.set_layer(layer);
             d.objects.push(object);
         });
         Action::Redraw

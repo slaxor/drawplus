@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         system: system.base(),
         pictures: &Default::default(),
     };
-    render::render(&drawing, &typeface, &mut pixmap.as_mut(), to_device);
+    render::render(&drawing, &typeface, &mut pixmap.as_mut(), to_device, 0);
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
     for px in pixmap.data().chunks_exact(4) {
         ppm.extend_from_slice(&px[..3]);

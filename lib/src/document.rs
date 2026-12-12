@@ -107,6 +107,7 @@ mod tests {
 
     fn sprite(x: i32) -> Object {
         Object::Opaque(Opaque {
+            high: 0,
             kind: 5,
             bbox: Bbox::new(x, 0, x + 10, 10),
             data: Vec::new(),

@@ -93,6 +93,7 @@ impl Style {
     /// A new path in this style.
     pub fn path(&self, elements: Vec<Element>) -> Path {
         let mut p = Path {
+            high: 0,
             bbox: Bbox::default(),
             fill: self.fill,
             outline: self.line,
@@ -109,6 +110,7 @@ impl Style {
     /// left to [`edit::rebox`].
     pub fn text(&self, text: Vec<u8>, origin: Point, number: u8) -> Text {
         Text {
+            high: 0,
             bbox: Bbox::new(origin.x, origin.y, origin.x, origin.y),
             transform: None,
             font_flags: 0,

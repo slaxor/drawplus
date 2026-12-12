@@ -223,6 +223,7 @@ struct Flow<'a> {
 impl Flow<'_> {
     fn text(&self, look: Look, text: Vec<u8>, origin: Point) -> Text {
         Text {
+            high: 0,
             bbox: Bbox::default(),
             transform: None,
             font_flags: 0,

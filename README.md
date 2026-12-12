@@ -29,7 +29,16 @@ sans, Trinity as serif, Corpus as monospace, found with `fc-match`
 (fontconfig) or, on Windows and macOS, Arial, Times New Roman and Courier
 New. Without them text falls back to the bitmap system font.
 
-Not drawn yet (kept unchanged when saving): sprites, text areas, JPEGs.
+Sprites, transformed sprites, JPEGs and text areas are drawn; text
+areas understand the common escapes (`\F`, `\<n>`, `\C`, `\A`, `\L`,
+`\P`, `\M`) and flow into their columns, and are kept unchanged when
+saving. Double-click a path to edit its points.
+
+Layers work as in DrawPlus: each object sits on one of 32 layers, stored
+in bits 8 to 12 of its object type word, so DrawPlus sees the same
+layers. Layer names, hidden and locked layers are kept in an object of
+type &4C of drawplus' own (DrawPlus' own settings format is not
+published); other programs skip it.
 
 ## Build & test
 

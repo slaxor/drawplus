@@ -10,6 +10,7 @@
 	"Select"		> .Select
 	"Transform"		> .Transform
 	"Path"		> .Path
+	"Layers"		> LAYERS
 	"Zoom"		> .Zoom
 	"Grid"		> .Grid
 	-

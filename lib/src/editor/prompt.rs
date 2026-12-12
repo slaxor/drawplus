@@ -13,6 +13,7 @@ pub(super) enum Ask {
     SaveAs,
     Open,
     Rotate,
+    LayerName(u8),
     ConfirmClose,
 }
 
@@ -28,6 +29,7 @@ impl Prompt {
             Ask::SaveAs => "Save as: ".into(),
             Ask::Open => "Open: ".into(),
             Ask::Rotate => "Rotate by degrees (anticlockwise): ".into(),
+            Ask::LayerName(n) => format!("Name of layer {n}: "),
             Ask::ConfirmClose => "Drawing modified, discard changes? (y/n) ".into(),
         }
     }
@@ -86,6 +88,10 @@ impl Editor {
                 self.save()
             }
             Ask::Open => Action::Open(path),
+            Ask::LayerName(n) => {
+                self.layers.get_mut(n).name = Some(text.trim().into());
+                Action::Redraw
+            }
             Ask::Rotate => match (text.trim().parse::<f64>(), self.selection_box()) {
                 (Ok(degrees), Some(b)) => {
                     self.rotate_selection(super::commands::centre(b), degrees)

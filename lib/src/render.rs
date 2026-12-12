@@ -79,13 +79,15 @@ fn decode(kind: u32, data: &[u8]) -> Option<Picture> {
     })
 }
 
-/// Draws all objects of `drawing` with `to_device` mapping draw units to
-/// pixels of `pixmap`.
+/// Draws the objects of `drawing` with `to_device` mapping draw units to
+/// pixels of `pixmap`, leaving out top-level objects on the layers set in
+/// `hidden_layers` (one bit per layer).
 pub fn render(
     drawing: &Drawing,
     typeface: &Typeface,
     pixmap: &mut PixmapMut,
     to_device: SkTransform,
+    hidden_layers: u32,
 ) {
     let mut r = Renderer {
         pixmap,
@@ -93,7 +95,11 @@ pub fn render(
         typeface,
         table: drawing.fonts(),
     };
-    drawing.objects.iter().for_each(|o| r.object(o));
+    drawing
+        .objects
+        .iter()
+        .filter(|o| hidden_layers >> o.layer() & 1 == 0)
+        .for_each(|o| r.object(o));
 }
 
 struct Renderer<'a, 'p> {
@@ -379,6 +385,7 @@ mod tests {
 
     fn square(fill: Colour, outline: Colour) -> Path {
         Path {
+            high: 0,
             bbox: Bbox::new(0, 0, 10, 10),
             fill,
             outline,
@@ -409,7 +416,7 @@ mod tests {
             pictures: &Default::default(),
         };
         let flip = SkTransform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, 10.0);
-        render(&drawing, &typeface, &mut pixmap.as_mut(), flip);
+        render(&drawing, &typeface, &mut pixmap.as_mut(), flip, 0);
         let mut out = vec![0; 100];
         to_rgb(pixmap.data(), &mut out);
         out

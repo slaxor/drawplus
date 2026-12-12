@@ -279,21 +279,33 @@ pub fn union(objects: &[Object]) -> Option<Bbox> {
 
 /// The topmost object whose box contains `p`, grown by `slop`.
 pub fn object_at(objects: &[Object], p: Point, slop: i32) -> Option<usize> {
+    object_at_where(objects, p, slop, |_| true)
+}
+
+/// Like [`object_at`], considering only objects `keep` accepts.
+pub fn object_at_where(
+    objects: &[Object],
+    p: Point,
+    slop: i32,
+    keep: impl Fn(&Object) -> bool,
+) -> Option<usize> {
     objects.iter().rposition(|o| {
         selectable(o)
+            && keep(o)
             && o.bbox().is_some_and(|b| {
                 Bbox::new(b.x0 - slop, b.y0 - slop, b.x1 + slop, b.y1 + slop).contains(p)
             })
     })
 }
 
-/// Whether the user can select the object: not the font table or the
-/// options object.
+/// Whether the user can select the object: not the font table, the
+/// options object or the layer names.
 pub fn selectable(o: &Object) -> bool {
-    !matches!(
-        o,
-        Object::FontTable(_) | Object::Opaque(Opaque { kind: 11, .. })
-    )
+    match o {
+        Object::FontTable(_) => false,
+        Object::Opaque(o) => o.kind != 11 && o.kind != crate::layers::NAMES_KIND,
+        _ => true,
+    }
 }
 
 /// Path elements for straight lines through `points`, closed if asked.
@@ -376,6 +388,7 @@ mod tests {
     fn line(points: &[(i32, i32)], width: u32) -> Path {
         let points: Vec<Point> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
         Path {
+            high: 0,
             bbox: Bbox::default(),
             fill: Colour::NONE,
             outline: Colour::BLACK,
@@ -403,6 +416,7 @@ mod tests {
         let mut path = line(&[(0, 0), (10, 10)], 0);
         path.bbox = path_bbox(&path);
         let mut g = Object::Group(Group {
+            high: 0,
             bbox: path.bbox,
             name: [b' '; 12],
             objects: vec![Object::Path(path)],
@@ -437,6 +451,7 @@ mod tests {
         ];
         for (kind, data, want) in cases {
             let mut o = Object::Opaque(Opaque {
+                high: 0,
                 kind,
                 bbox: Bbox::default(),
                 data,
@@ -502,6 +517,7 @@ mod tests {
 
     fn text_at(origin: Point, transform: Option<Transform>) -> Object {
         Object::Text(Text {
+            high: 0,
             bbox: Bbox::default(),
             transform,
             font_flags: 0,
@@ -564,6 +580,7 @@ mod tests {
     fn rotated_sprites_become_transformed_sprites() {
         let sprite = crate::images::tests::make_sprite(1, 2, &[vec![0, 1]], None, &[]);
         let mut o = Object::Opaque(Opaque {
+            high: 0,
             kind: 5,
             bbox: Bbox::new(0, 0, 2048, 1024),
             data: sprite,
@@ -586,6 +603,7 @@ mod tests {
     fn hit_testing_prefers_the_topmost() {
         let boxed = |b: Bbox| {
             Object::Opaque(Opaque {
+                high: 0,
                 kind: 5,
                 bbox: b,
                 data: Vec::new(),
@@ -595,6 +613,7 @@ mod tests {
             boxed(Bbox::new(0, 0, 100, 100)),
             boxed(Bbox::new(50, 50, 150, 150)),
             Object::Opaque(Opaque {
+                high: 0,
                 kind: 11,
                 bbox: Bbox::new(0, 0, 1000, 1000),
                 data: Vec::new(),
