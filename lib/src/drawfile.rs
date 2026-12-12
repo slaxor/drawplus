@@ -333,6 +333,116 @@ impl Object {
     }
 }
 
+/// The options object (type 11): paper, grid and zoom as last saved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options {
+    /// A0 to A5 as 0 to 5.
+    pub paper: u8,
+    pub landscape: bool,
+    /// Paper limit flags other than landscape, kept as read.
+    pub limits: u32,
+    /// Grid spacing in `grid_cm` units (centimetres or inches).
+    pub grid_spacing: f64,
+    pub grid_divisions: u32,
+    pub grid_isometric: bool,
+    pub grid_auto_adjust: bool,
+    pub grid_shown: bool,
+    pub grid_locked: bool,
+    pub grid_cm: bool,
+    pub zoom: (u32, u32),
+    pub zoom_locked: bool,
+    pub toolbox: bool,
+    /// Entry mode bits: which tool was chosen.
+    pub entry_mode: u32,
+    pub undo_size: u32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            paper: 4,
+            landscape: false,
+            limits: 0,
+            grid_spacing: 1.0,
+            grid_divisions: 2,
+            grid_isometric: false,
+            grid_auto_adjust: false,
+            grid_shown: false,
+            grid_locked: false,
+            grid_cm: true,
+            zoom: (1, 1),
+            zoom_locked: false,
+            toolbox: true,
+            entry_mode: 0x80,
+            undo_size: 5000,
+        }
+    }
+}
+
+impl Options {
+    pub const KIND: u32 = 11;
+    const LANDSCAPE: u32 = 0x10;
+    const BODY_LEN: usize = 64;
+
+    /// Reads an options object's data (after the object header).
+    pub fn parse(data: &[u8]) -> Option<Options> {
+        if data.len() < Self::BODY_LEN {
+            return None;
+        }
+        let w = |i: usize| {
+            u32::from_le_bytes([
+                data[4 * i],
+                data[4 * i + 1],
+                data[4 * i + 2],
+                data[4 * i + 3],
+            ])
+        };
+        let limits = w(1);
+        Some(Options {
+            paper: ((w(0) >> 8).saturating_sub(1)).min(5) as u8,
+            landscape: limits & Self::LANDSCAPE != 0,
+            limits: limits & !Self::LANDSCAPE,
+            grid_spacing: f64::from_bits(u64::from(w(2)) << 32 | u64::from(w(3))),
+            grid_divisions: w(4),
+            grid_isometric: w(5) != 0,
+            grid_auto_adjust: w(6) != 0,
+            grid_shown: w(7) != 0,
+            grid_locked: w(8) != 0,
+            grid_cm: w(9) != 0,
+            zoom: (w(10).clamp(1, 8), w(11).clamp(1, 8)),
+            zoom_locked: w(12) != 0,
+            toolbox: w(13) != 0,
+            entry_mode: w(14),
+            undo_size: w(15),
+        })
+    }
+
+    /// The data of an options object; doubles are stored high word first.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let bits = self.grid_spacing.to_bits();
+        let landscape = if self.landscape { Self::LANDSCAPE } else { 0 };
+        let words = [
+            (u32::from(self.paper) + 1) << 8,
+            self.limits | landscape,
+            (bits >> 32) as u32,
+            bits as u32,
+            self.grid_divisions,
+            u32::from(self.grid_isometric),
+            u32::from(self.grid_auto_adjust),
+            u32::from(self.grid_shown),
+            u32::from(self.grid_locked),
+            u32::from(self.grid_cm),
+            self.zoom.0,
+            self.zoom.1,
+            u32::from(self.zoom_locked),
+            u32::from(self.toolbox),
+            self.entry_mode,
+            self.undo_size,
+        ];
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+}
+
 /// A whole Draw file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Drawing {
@@ -355,6 +465,42 @@ impl Default for Drawing {
 }
 
 impl Drawing {
+    /// The options object, if the file has one.
+    pub fn options(&self) -> Option<Options> {
+        self.objects.iter().find_map(|o| match o {
+            Object::Opaque(o) if o.kind == Options::KIND => Options::parse(&o.data),
+            _ => None,
+        })
+    }
+
+    /// Replaces the options object, adding one after the font table if
+    /// there is none; returns where it was added.
+    pub fn set_options(&mut self, options: &Options) -> Option<usize> {
+        let data = options.to_bytes();
+        let existing = self.objects.iter_mut().find_map(|o| match o {
+            Object::Opaque(o) if o.kind == Options::KIND => Some(o),
+            _ => None,
+        });
+        match existing {
+            Some(o) => {
+                o.data = data;
+                None
+            }
+            None => {
+                let at = usize::from(matches!(self.objects.first(), Some(Object::FontTable(_))));
+                self.objects.insert(
+                    at,
+                    Object::Opaque(Opaque {
+                        kind: Options::KIND,
+                        bbox: Bbox::default(),
+                        data,
+                    }),
+                );
+                Some(at)
+            }
+        }
+    }
+
     /// The first font table, which names the fonts text objects use.
     pub fn fonts(&self) -> Option<&FontTable> {
         self.objects.iter().find_map(|o| match o {
@@ -912,6 +1058,37 @@ mod tests {
             assert_eq!(err.offset, offset, "{err}");
             assert!(err.msg.starts_with(msg), "{err}");
         }
+    }
+
+    #[test]
+    fn options_round_trip_and_read_riscos_doubles() {
+        let o = Options {
+            paper: 3,
+            landscape: true,
+            limits: 0x100,
+            grid_spacing: 0.5,
+            grid_shown: true,
+            zoom: (2, 1),
+            ..Options::default()
+        };
+        let bytes = o.to_bytes();
+        assert_eq!(
+            &bytes[..16],
+            [0, 4, 0, 0, 0x10, 1, 0, 0, 0, 0, 0xE0, 0x3F, 0, 0, 0, 0]
+        );
+        assert_eq!(Options::parse(&bytes), Some(o));
+        assert_eq!(Options::parse(&bytes[..60]), None);
+        let mut d = Drawing::default();
+        assert_eq!(d.options(), None);
+        d.objects.push(Object::FontTable(FontTable::default()));
+        d.set_options(&o);
+        d.set_options(&Options { paper: 2, ..o });
+        assert_eq!(d.objects.len(), 2);
+        assert_eq!(d.options().map(|o| o.paper), Some(2));
+        assert!(matches!(
+            &d.objects[1],
+            Object::Opaque(Opaque { kind: 11, .. })
+        ));
     }
 
     #[test]

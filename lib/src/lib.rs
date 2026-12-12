@@ -3,10 +3,13 @@
 //! [`drawfile`] reads and writes Draw files, [`render`] draws them with
 //! anti-aliasing, [`edit`] changes objects, [`document`] keeps history.
 
+pub mod config;
 pub mod document;
 pub mod drawfile;
 pub mod edit;
+pub mod editor;
 pub mod fonts;
 pub mod render;
+pub mod style;
 pub mod text;
 pub mod view;

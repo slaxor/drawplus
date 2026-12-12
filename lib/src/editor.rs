@@ -1,0 +1,592 @@
+//! A window onto a drawing: furniture, toolbox, drawing area and status
+//! line. Turns [`Input`] into edits and [`Action`]s for the front end,
+//! and draws itself into a [`Canvas`].
+
+mod commands;
+mod help;
+mod prompt;
+mod scroll;
+mod tools;
+
+use std::borrow::Cow;
+use std::io;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use tiny_skia::{Color, Pixmap};
+use wimp::canvas::{Canvas, Rect};
+use wimp::furniture::{self, Furniture, Layout, Part};
+use wimp::input::{Button, Input};
+use wimp::keymap::Stroke;
+use wimp::palette::{BLACK, GREY1, GREY4, RED, WHITE};
+use wimp::popups::{MenuContext, MenuEvent, Popups};
+
+use crate::config::Config;
+use crate::document::Document;
+use crate::drawfile::{Bbox, Drawing, Options, Point, UNITS_PER_INCH};
+use crate::render;
+use crate::style::Style;
+use crate::view::View;
+use prompt::Prompt;
+use tools::{Drag, Pending, Tool};
+
+const WINDOW_MENU: &str = "Draw.Window";
+const PAPER_EDGE: u32 = 0x00AA_AAAA;
+const OUTSIDE_PAPER: u32 = 0x00DD_DDDD;
+const GRID_DOT: u32 = 0x0077_99CC;
+
+/// What the front end has to do after an input was handled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    None,
+    Redraw,
+    Close,
+    ToggleSize,
+    Move,
+    ResizeDrag,
+    /// Send this window behind the others (the back icon).
+    Back,
+    /// Open a window for this file.
+    Open(PathBuf),
+    /// Open a window on a new, empty drawing.
+    NewFile,
+}
+
+impl Action {
+    /// Keeps the more significant of two actions: anything the front end
+    /// must do beats a redraw, which beats nothing.
+    fn and(self, next: Action) -> Action {
+        match (self, next) {
+            (a, Action::None) => a,
+            (Action::None | Action::Redraw, b) => b,
+            (a, _) => a,
+        }
+    }
+}
+
+/// One window onto a drawing.
+pub struct Editor {
+    doc: Document,
+    config: Rc<Config>,
+    view: View,
+    layout: Layout,
+    selection: Vec<usize>,
+    tool: Tool,
+    style: Style,
+    drag: Option<Drag>,
+    pending: Option<Pending>,
+    popups: Popups,
+    prompt: Option<Prompt>,
+    message: Option<String>,
+    focused: bool,
+    /// Paper, grid and zoom settings, saved in the file's options object.
+    options: Options,
+}
+
+impl Editor {
+    /// A window on a new, empty drawing.
+    pub fn new(config: Rc<Config>) -> Editor {
+        Editor::with_document(Document::default(), config)
+    }
+
+    /// A window on the Draw file at `path`.
+    pub fn open(path: PathBuf, config: Rc<Config>) -> io::Result<Editor> {
+        Ok(Editor::with_document(Document::open(path)?, config))
+    }
+
+    fn with_document(doc: Document, config: Rc<Config>) -> Editor {
+        let options = doc.drawing.options().unwrap_or_default();
+        let mut view = View {
+            zoom: options.zoom,
+            ..View::default()
+        };
+        let paper = crate::view::paper(options.paper, options.landscape);
+        view.left = paper.x0;
+        view.top = paper.y1;
+        if let Some(b) = crate::edit::union(&doc.drawing.objects) {
+            view.top = view.top.min(b.y1 + crate::view::mm(10));
+        }
+        Editor {
+            doc,
+            config,
+            view,
+            layout: Layout { w: 640, h: 480 },
+            selection: Vec::new(),
+            tool: Tool::Select,
+            style: Style::default(),
+            drag: None,
+            pending: None,
+            popups: Popups::default(),
+            prompt: None,
+            message: None,
+            focused: true,
+            options,
+        }
+    }
+
+    /// The window title: file name, `*` when modified.
+    pub fn title(&self) -> String {
+        let name = self
+            .doc
+            .path
+            .as_ref()
+            .map_or_else(|| "<Untitled>".into(), |p| p.display().to_string());
+        if self.doc.modified() {
+            format!("{name} *")
+        } else {
+            name
+        }
+    }
+
+    /// Help text: mouse, tools, keys and commands.
+    pub fn help_text(config: &Config) -> String {
+        help::text(config)
+    }
+
+    /// Shows `msg` in the status line, e.g. a failure of the front end.
+    pub fn report(&mut self, msg: impl Into<String>) {
+        self.message = Some(msg.into());
+    }
+
+    /// Handles one input event.
+    pub fn handle(&mut self, input: Input) -> Action {
+        match input {
+            Input::Resize { w, h } => {
+                self.layout = Layout { w, h };
+                self.clamp_view();
+                Action::Redraw
+            }
+            Input::Focus(f) => {
+                self.focused = f;
+                Action::Redraw
+            }
+            Input::CloseRequest => self.request_close(),
+            Input::Press { x, y, button } => {
+                self.message = None;
+                self.press(x, y, button)
+            }
+            Input::Repeat { x, y, count } => self.repeat(x, y, count),
+            Input::Release { .. } => self.release(),
+            Input::Motion { x, y } => self.motion(x, y),
+            Input::Wheel(lines) => self.scroll_px(0, -lines * scroll::WHEEL_PX),
+            Input::Key(stroke) => {
+                self.message = None;
+                self.key(stroke)
+            }
+            Input::Char(c) => self.char(c),
+        }
+    }
+
+    fn press(&mut self, x: i32, y: i32, button: Button) -> Action {
+        if self.popups.is_open() {
+            return self.with_menus(|popups, ctx| popups.press(x, y, button, ctx));
+        }
+        if self.prompt.is_some() && button != Button::Menu {
+            self.prompt = None;
+        }
+        if button == Button::Menu {
+            return self.with_menus(|popups, ctx| popups.open(WINDOW_MENU, x, y, ctx));
+        }
+        if self.toolbox_rect().contains(x, y) {
+            return self.toolbox_press(x, y);
+        }
+        if self.drawing_rect().contains(x, y) {
+            return self.drawing_press(x, y, button);
+        }
+        let reverse = if button == Button::Adjust { -1 } else { 1 };
+        match self.layout.hit(x, y) {
+            Some(Part::Back) => Action::Back,
+            Some(Part::Close) => self.request_close(),
+            Some(Part::Toggle) => Action::ToggleSize,
+            Some(Part::Title) => Action::Move,
+            Some(Part::Resize) => Action::ResizeDrag,
+            Some(Part::Up) => self.scroll_px(0, -reverse * scroll::ARROW_PX),
+            Some(Part::Down) => self.scroll_px(0, reverse * scroll::ARROW_PX),
+            Some(Part::Left) => self.scroll_px(-reverse * scroll::ARROW_PX, 0),
+            Some(Part::Right) => self.scroll_px(reverse * scroll::ARROW_PX, 0),
+            Some(Part::VWell) => self.well_press(true, x, y, reverse),
+            Some(Part::HWell) => self.well_press(false, x, y, reverse),
+            Some(Part::Work) | None => Action::None,
+        }
+    }
+
+    fn motion(&mut self, x: i32, y: i32) -> Action {
+        if self.popups.is_open() {
+            return self.with_menus(|popups, ctx| popups.motion(x, y, ctx));
+        }
+        if let Some(Drag::Slider { vertical, grab }) = self.drag {
+            return self.drag_slider(vertical, grab, x, y);
+        }
+        self.pointer_moved(x, y)
+    }
+
+    fn key(&mut self, stroke: Stroke) -> Action {
+        if self.popups.is_open() && stroke == Stroke::plain(wimp::keymap::Key::Escape) {
+            self.popups.close();
+            return Action::Redraw;
+        }
+        if self.prompt.is_some() {
+            return self.prompt_key(stroke);
+        }
+        if let Some(action) = self.pending_key(stroke) {
+            return action;
+        }
+        let config = Rc::clone(&self.config);
+        match config.keys.get(&stroke) {
+            Some(calls) => self.run(calls),
+            None => Action::None,
+        }
+    }
+
+    fn char(&mut self, c: char) -> Action {
+        if self.prompt.is_some() {
+            return self.prompt_char(c);
+        }
+        self.pending_char(c)
+    }
+
+    /// Runs the popups with a menu context, then acts on what they report.
+    fn with_menus(&mut self, act: impl FnOnce(&mut Popups, &MenuContext) -> MenuEvent) -> Action {
+        let mut popups = std::mem::take(&mut self.popups);
+        let config = Rc::clone(&self.config);
+        let event = act(&mut popups, &self.menu_context(&config));
+        let action = match event {
+            MenuEvent::None => Action::None,
+            MenuEvent::Redraw => Action::Redraw,
+            MenuEvent::Run { calls, keep_open } => {
+                let action = Action::Redraw.and(self.run(&calls));
+                if keep_open {
+                    popups.refresh(&self.menu_context(&config));
+                }
+                action
+            }
+        };
+        self.popups = popups;
+        action
+    }
+
+    fn menu_context<'a>(&'a self, config: &'a Config) -> MenuContext<'a> {
+        MenuContext {
+            menus: &config.menus,
+            host: self,
+            font: &config.font,
+            bounds: Rect::new(0, 0, self.layout.w, self.layout.h),
+        }
+    }
+
+    fn request_close(&mut self) -> Action {
+        if self.doc.modified() {
+            self.ask(prompt::Ask::ConfirmClose, "")
+        } else {
+            Action::Close
+        }
+    }
+
+    /// The paper the options choose.
+    fn paper(&self) -> Bbox {
+        crate::view::paper(self.options.paper, self.options.landscape)
+    }
+
+    /// Grid spacing in draw units.
+    fn grid_step(&self) -> i32 {
+        let unit = if self.options.grid_cm {
+            f64::from(UNITS_PER_INCH) / 2.54
+        } else {
+            f64::from(UNITS_PER_INCH)
+        };
+        ((self.options.grid_spacing * unit).round() as i32).max(1)
+    }
+
+    /// The step points snap to when the grid is locked.
+    fn grid_snap(&self) -> i32 {
+        let divisions = i32::try_from(self.options.grid_divisions.max(1)).unwrap_or(1);
+        (self.grid_step() / divisions).max(1)
+    }
+
+    /// Saves to the document's file, with the current options.
+    fn save(&mut self) -> Action {
+        self.options.zoom = self.view.zoom;
+        let added = self.doc.drawing.set_options(&self.options);
+        if let Some(at) = added {
+            self.selection
+                .iter_mut()
+                .filter(|i| **i >= at)
+                .for_each(|i| *i += 1);
+        }
+        match self.doc.save() {
+            Ok(path) => self.say(format!("Saved {}", path.display())),
+            Err(e) => self.say(format!("Not saved: {e}")),
+        }
+    }
+
+    fn say(&mut self, msg: impl Into<String>) -> Action {
+        self.message = Some(msg.into());
+        Action::Redraw
+    }
+
+    /// The drawing as currently shown: with a move or scale in progress
+    /// applied and a shape being entered added.
+    fn shown(&self) -> Cow<'_, Drawing> {
+        let entering = self.pending_object();
+        if !self.drag_moves_objects() && entering.is_none() {
+            return Cow::Borrowed(&self.doc.drawing);
+        }
+        let mut d = self.doc.drawing.clone();
+        self.apply_drag(&mut d);
+        if let Some(object) = entering {
+            d.objects.push(object);
+        }
+        Cow::Owned(d)
+    }
+
+    // Geometry of the window's work area.
+
+    fn inner(&self) -> Rect {
+        self.layout.work_inner()
+    }
+
+    fn status_rect(&self) -> Rect {
+        let i = self.inner();
+        let h = self.config.font.height + 4;
+        Rect::new(i.x, i.bottom() - h, i.w, h)
+    }
+
+    fn toolbox_rect(&self) -> Rect {
+        let i = self.inner();
+        Rect::new(i.x, i.y, tools::TOOLBOX_W, i.h - self.status_rect().h)
+    }
+
+    fn drawing_rect(&self) -> Rect {
+        let i = self.inner();
+        let t = self.toolbox_rect();
+        Rect::new(t.right(), i.y, i.w - t.w, t.h)
+    }
+
+    /// The draw point under window pixel `x, y`.
+    fn to_draw(&self, x: i32, y: i32) -> Point {
+        let r = self.drawing_rect();
+        self.view.to_draw(f64::from(x - r.x), f64::from(y - r.y))
+    }
+
+    /// The window pixel of draw point `p`.
+    fn to_window(&self, p: Point) -> (i32, i32) {
+        let r = self.drawing_rect();
+        let (x, y) = self.view.to_px(p);
+        (r.x + x.round() as i32, r.y + y.round() as i32)
+    }
+
+    /// The window rectangle covering `b`.
+    fn window_box(&self, b: Bbox) -> Rect {
+        let (x0, y0) = self.to_window(Point::new(b.x0, b.y1));
+        let (x1, y1) = self.to_window(Point::new(b.x1, b.y0));
+        Rect::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
+    }
+
+    /// Draws the whole window.
+    pub fn draw(&self, canvas: &mut Canvas) {
+        let config = Rc::clone(&self.config);
+        self.draw_drawing(canvas);
+        self.draw_overlays(canvas);
+        self.draw_toolbox(canvas);
+        self.draw_status(canvas);
+        let (vertical, horizontal) = self.extents();
+        let title = self.title();
+        furniture::draw(
+            canvas,
+            &self.layout,
+            &config.font,
+            &Furniture {
+                title: &title,
+                focused: self.focused,
+                vertical,
+                horizontal,
+            },
+        );
+        self.popups.draw(canvas, &config.font);
+    }
+
+    fn draw_drawing(&self, canvas: &mut Canvas) {
+        let r = self.drawing_rect();
+        let s = canvas.scale() as u32;
+        let (w, h) = (r.w.max(1) as u32 * s, r.h.max(1) as u32 * s);
+        let Some(mut pixmap) = Pixmap::new(w, h) else {
+            return;
+        };
+        pixmap.fill(colour(OUTSIDE_PAPER));
+        let paper = self.window_box(self.paper());
+        let device = |v: i32| (v * s as i32) as f32;
+        if let Some(rect) = tiny_skia::Rect::from_xywh(
+            device(paper.x - r.x),
+            device(paper.y - r.y),
+            device(paper.w),
+            device(paper.h),
+        ) {
+            let mut white = tiny_skia::Paint::default();
+            white.set_color(Color::WHITE);
+            pixmap.fill_rect(rect, &white, tiny_skia::Transform::identity(), None);
+        }
+        let typeface = self.config.typeface();
+        render::render(
+            &self.shown(),
+            &typeface,
+            &mut pixmap.as_mut(),
+            self.view.device_transform(s),
+        );
+        let mut rgb = vec![0; (w * h) as usize];
+        render::to_rgb(pixmap.data(), &mut rgb);
+        canvas.blit_device(r.x * s as i32, r.y * s as i32, w as i32, &rgb);
+        frame_dotted(canvas, paper, PAPER_EDGE, r);
+        if self.options.grid_shown {
+            self.draw_grid(canvas, r);
+        }
+    }
+
+    fn draw_grid(&self, canvas: &mut Canvas, clip: Rect) {
+        let step = self.grid_step();
+        let px = self.view.k() * f64::from(step);
+        if px < 8.0 {
+            return;
+        }
+        let first = self.to_draw(clip.x, clip.bottom());
+        let last = self.to_draw(clip.right(), clip.y);
+        let start = |v: i32| v.div_euclid(step) * step;
+        for gx in (start(first.x)..=last.x).step_by(step as usize) {
+            for gy in (start(first.y)..=last.y).step_by(step as usize) {
+                let (x, y) = self.to_window(Point::new(gx, gy));
+                if clip.contains(x, y) {
+                    canvas.put(x, y, GRID_DOT);
+                }
+            }
+        }
+    }
+
+    fn draw_status(&self, canvas: &mut Canvas) {
+        let r = self.status_rect();
+        canvas.fill(r, GREY1);
+        canvas.fill(Rect::new(r.x, r.y, r.w, 1), GREY4);
+        let config = Rc::clone(&self.config);
+        let font = &config.font;
+        let (x, y) = (r.x + 4, r.y + 3);
+        if let Some(p) = &self.prompt {
+            let end = font.draw_str(canvas, x, y, &p.label(), BLACK);
+            let caret = font.draw_str(canvas, end, y, &p.text, BLACK);
+            canvas.fill(Rect::new(caret, y, 2, font.height), RED);
+            return;
+        }
+        let help = self
+            .popups
+            .hover_help(&self.menu_context(&config))
+            .or_else(|| self.message.clone())
+            .unwrap_or_else(|| self.tool.hint().into());
+        font.draw_str(canvas, x, y, &help, BLACK);
+    }
+}
+
+fn colour(rgb: u32) -> Color {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    Color::from_rgba8(r, g, b, 255)
+}
+
+/// A dotted outline of `r`, clipped to `clip`.
+fn frame_dotted(canvas: &mut Canvas, r: Rect, c: u32, clip: Rect) {
+    let mut dot = |x: i32, y: i32| {
+        if clip.contains(x, y) && (x + y) % 4 < 2 {
+            canvas.put(x, y, c);
+        }
+    };
+    for x in r.x..r.right() {
+        dot(x, r.y);
+        dot(x, r.bottom() - 1);
+    }
+    for y in r.y..r.bottom() {
+        dot(r.x, y);
+        dot(r.right() - 1, y);
+    }
+}
+
+/// Black and white dashes around `r`, visible on any background.
+fn frame_marching(canvas: &mut Canvas, r: Rect, clip: Rect) {
+    let mut dot = |x: i32, y: i32, i: i32| {
+        if clip.contains(x, y) {
+            canvas.put(x, y, if (i / 3) % 2 == 0 { BLACK } else { WHITE });
+        }
+    };
+    for x in r.x..r.right() {
+        dot(x, r.y, x);
+        dot(x, r.bottom() - 1, x);
+    }
+    for y in r.y..r.bottom() {
+        dot(r.x, y, y);
+        dot(r.right() - 1, y, y);
+    }
+}
+
+/// An editor on `text` laid out for tests: 640 x 480, empty drawing.
+#[cfg(test)]
+fn test_editor() -> Editor {
+    let mut ed = Editor::new(Rc::new(Config::builtin()));
+    ed.handle(Input::Resize { w: 640, h: 480 });
+    ed
+}
+
+#[cfg(test)]
+fn run_str(ed: &mut Editor, src: &str) -> Action {
+    ed.run(&wimp::command::parse(src).expect("valid command"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_marks_modified() {
+        let mut ed = test_editor();
+        assert_eq!(ed.title(), "<Untitled>");
+        ed.doc.path = Some("/tmp/a,aff".into());
+        ed.doc.edit(|_| {});
+        assert_eq!(ed.title(), "/tmp/a,aff *");
+    }
+
+    #[test]
+    fn furniture_clicks() {
+        let press = |x, y| Input::Press {
+            x,
+            y,
+            button: Button::Select,
+        };
+        let cases = [
+            (press(5, 5), Action::Back),
+            (press(30, 5), Action::Close),
+            (press(630, 5), Action::ToggleSize),
+            (press(300, 10), Action::Move),
+            (press(630, 470), Action::ResizeDrag),
+            (Input::CloseRequest, Action::Close),
+        ];
+        for (input, want) in cases {
+            assert_eq!(test_editor().handle(input), want, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn closing_a_modified_drawing_asks() {
+        let mut ed = test_editor();
+        ed.doc.edit(|_| {});
+        assert_eq!(ed.handle(Input::CloseRequest), Action::Redraw);
+        assert!(ed.prompt.is_some());
+        assert_eq!(ed.handle(Input::Char('y')), Action::Close);
+    }
+
+    #[test]
+    fn draws_without_panicking_at_both_scales() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "GRIDSHOW");
+        assert!(ed.options.grid_shown);
+        for scale in [1, 2] {
+            let (w, h) = (640 * scale, 480 * scale);
+            let mut px = vec![0u32; (w * h) as usize];
+            let mut canvas = Canvas::scaled(&mut px, w, h, scale);
+            ed.draw(&mut canvas);
+            assert!(px.contains(&0x00FF_FFFF), "paper is white at scale {scale}");
+        }
+    }
+}

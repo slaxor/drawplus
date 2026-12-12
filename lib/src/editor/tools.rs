@@ -1,0 +1,875 @@
+//! The toolbox and what the mouse does in the drawing area with each
+//! tool: selecting, moving and scaling objects, entering lines, curves,
+//! rectangles, ellipses and text.
+
+use wimp::canvas::{Canvas, Rect};
+use wimp::input::Button;
+use wimp::keymap::{Key, Stroke};
+use wimp::palette::{BLACK, GREY1, GREY2, GREY4, RED, WHITE};
+
+use super::{Action, Editor, frame_marching};
+use crate::drawfile::{Bbox, Drawing, Object, Point};
+use crate::edit::{self, Scale};
+use crate::style;
+
+/// Width of the toolbox at the left of the work area.
+pub(super) const TOOLBOX_W: i32 = 34;
+const BUTTON: i32 = 30;
+/// Side of the scale handle at a selection's bottom right corner.
+const HANDLE: i32 = 7;
+/// How close to an object a click must be, in pixels.
+const SLOP_PX: f64 = 3.0;
+
+/// The drawing tools, in toolbox order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tool {
+    Select,
+    Line,
+    Polygon,
+    Curve,
+    ClosedCurve,
+    Rectangle,
+    Ellipse,
+    Text,
+}
+
+const TOOLS: [Tool; 8] = [
+    Tool::Select,
+    Tool::Line,
+    Tool::Polygon,
+    Tool::Curve,
+    Tool::ClosedCurve,
+    Tool::Rectangle,
+    Tool::Ellipse,
+    Tool::Text,
+];
+
+impl Tool {
+    pub(super) fn by_name(name: &str) -> Option<Tool> {
+        TOOLS
+            .into_iter()
+            .find(|t| t.name().eq_ignore_ascii_case(name))
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Tool::Select => "Select",
+            Tool::Line => "Line",
+            Tool::Polygon => "Polygon",
+            Tool::Curve => "Curve",
+            Tool::ClosedCurve => "ClosedCurve",
+            Tool::Rectangle => "Rectangle",
+            Tool::Ellipse => "Ellipse",
+            Tool::Text => "Text",
+        }
+    }
+
+    /// What the mouse does, for the status line.
+    pub(super) fn hint(self) -> &'static str {
+        match self {
+            Tool::Select => "Select: pick/drag; Adjust: add to selection; corner handle scales",
+            Tool::Line | Tool::Polygon | Tool::Curve | Tool::ClosedCurve => {
+                "Select adds points; Adjust, Return or double-click ends; Escape abandons"
+            }
+            Tool::Rectangle | Tool::Ellipse => "Select one corner, then the opposite one",
+            Tool::Text => "Select places the caret; type, then Return",
+        }
+    }
+
+    fn icon(self) -> &'static [&'static str] {
+        match self {
+            Tool::Select => &[
+                "X.........",
+                "XX........",
+                "XXX.......",
+                "XXXX......",
+                "XXXXX.....",
+                "XXXXXX....",
+                "XXXXXXX...",
+                "XXXX......",
+                "X..XX.....",
+                "...XX.....",
+            ],
+            Tool::Line => &[
+                ".........X",
+                "........X.",
+                ".......X..",
+                "...X..X...",
+                "..X.XX....",
+                ".X........",
+                "X.........",
+                "..........",
+                "..........",
+                "..........",
+            ],
+            Tool::Polygon => &[
+                "....XX....",
+                "...X..X...",
+                "..X....X..",
+                ".X......X.",
+                "X........X",
+                "X........X",
+                ".X......X.",
+                "..XXXXXX..",
+                "..........",
+                "..........",
+            ],
+            Tool::Curve => &[
+                "......XXX.",
+                ".....X...X",
+                "....X.....",
+                "....X.....",
+                "....X.....",
+                ".....X....",
+                "......X...",
+                "X......X..",
+                ".X....X...",
+                "..XXXX....",
+            ],
+            Tool::ClosedCurve => &[
+                "...XXXX...",
+                "..X....X..",
+                ".X......X.",
+                "X........X",
+                "X........X",
+                "X........X",
+                "X........X",
+                ".X......X.",
+                "..X....X..",
+                "...XXXX...",
+            ],
+            Tool::Rectangle => &[
+                "XXXXXXXXXX",
+                "X........X",
+                "X........X",
+                "X........X",
+                "X........X",
+                "X........X",
+                "X........X",
+                "X........X",
+                "XXXXXXXXXX",
+                "..........",
+            ],
+            Tool::Ellipse => &[
+                "..........",
+                "...XXXX...",
+                ".XX....XX.",
+                "X........X",
+                "X........X",
+                "X........X",
+                ".XX....XX.",
+                "...XXXX...",
+                "..........",
+                "..........",
+            ],
+            Tool::Text => &[
+                "....XX....",
+                "....XX....",
+                "...X..X...",
+                "...X..X...",
+                "..X....X..",
+                "..XXXXXX..",
+                ".X......X.",
+                ".X......X.",
+                "X........X",
+                "..........",
+            ],
+        }
+    }
+
+    fn entering_points(self) -> bool {
+        matches!(
+            self,
+            Tool::Line | Tool::Polygon | Tool::Curve | Tool::ClosedCurve
+        )
+    }
+}
+
+/// A mouse drag in progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Drag {
+    /// Moving the selection.
+    Move { from: Point, to: Point },
+    /// Scaling the selection with its corner handle, grabbed at `from`;
+    /// `anchor` stays put.
+    Scale {
+        anchor: Point,
+        start: Bbox,
+        from: Point,
+        to: Point,
+    },
+    /// Dragging out a selection box.
+    Band { from: Point, to: Point },
+    /// Dragging a scroll bar's slider.
+    Slider { vertical: bool, grab: i32 },
+}
+
+/// An object being entered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Pending {
+    /// Fixed points and the one following the pointer.
+    Points {
+        points: Vec<Point>,
+        at: Point,
+    },
+    /// One corner fixed, the other following the pointer.
+    Corners {
+        from: Point,
+        at: Point,
+    },
+    Text {
+        origin: Point,
+        text: Vec<u8>,
+    },
+}
+
+impl Editor {
+    pub(super) fn set_tool(&mut self, tool: Tool) -> Action {
+        self.finish_pending();
+        self.tool = tool;
+        if tool != Tool::Select {
+            self.selection.clear();
+        }
+        Action::Redraw
+    }
+
+    pub(super) fn toolbox_press(&mut self, _x: i32, y: i32) -> Action {
+        let r = self.toolbox_rect();
+        let i = (y - r.y - 2) / BUTTON;
+        match usize::try_from(i).ok().and_then(|i| TOOLS.get(i)) {
+            Some(&tool) => self.set_tool(tool),
+            None => Action::None,
+        }
+    }
+
+    pub(super) fn draw_toolbox(&self, canvas: &mut Canvas) {
+        let r = self.toolbox_rect();
+        canvas.fill(r, GREY1);
+        canvas.fill(Rect::new(r.right() - 1, r.y, 1, r.h), GREY4);
+        for (i, tool) in TOOLS.into_iter().enumerate() {
+            let b = Rect::new(r.x + 2, r.y + 2 + i as i32 * BUTTON, BUTTON - 2, BUTTON - 2);
+            if b.bottom() > r.bottom() {
+                break;
+            }
+            let chosen = tool == self.tool;
+            let (face, ink) = if chosen {
+                (GREY4, WHITE)
+            } else {
+                (GREY2, BLACK)
+            };
+            canvas.fill(b, face);
+            canvas.bevel(
+                b,
+                if chosen { BLACK } else { WHITE },
+                if chosen { WHITE } else { BLACK },
+            );
+            draw_icon(canvas, b, tool.icon(), ink);
+        }
+    }
+
+    /// The draw point under the pointer, on the grid when it is locked.
+    fn point_at(&self, x: i32, y: i32) -> Point {
+        let p = self.to_draw(x, y);
+        if !self.options.grid_locked {
+            return p;
+        }
+        let step = self.grid_snap();
+        let snap = |v: i32| (f64::from(v) / f64::from(step)).round() as i32 * step;
+        Point::new(snap(p.x), snap(p.y))
+    }
+
+    pub(super) fn drawing_press(&mut self, x: i32, y: i32, button: Button) -> Action {
+        let p = self.point_at(x, y);
+        match self.tool {
+            Tool::Select => self.select_press(x, y, button),
+            tool if tool.entering_points() => match (&mut self.pending, button) {
+                (Some(Pending::Points { points, at }), Button::Select) => {
+                    points.push(p);
+                    *at = p;
+                    Action::Redraw
+                }
+                (Some(Pending::Points { points, .. }), _) => {
+                    points.push(p);
+                    self.finish_pending()
+                }
+                (_, Button::Select) => {
+                    self.pending = Some(Pending::Points {
+                        points: vec![p],
+                        at: p,
+                    });
+                    Action::Redraw
+                }
+                _ => Action::None,
+            },
+            Tool::Rectangle | Tool::Ellipse => match &self.pending {
+                Some(Pending::Corners { .. }) => {
+                    self.set_pending_point(p);
+                    self.finish_pending()
+                }
+                _ => {
+                    self.pending = Some(Pending::Corners { from: p, at: p });
+                    Action::Redraw
+                }
+            },
+            _ => {
+                self.finish_pending();
+                self.pending = Some(Pending::Text {
+                    origin: p,
+                    text: Vec::new(),
+                });
+                Action::Redraw
+            }
+        }
+    }
+
+    fn select_press(&mut self, x: i32, y: i32, button: Button) -> Action {
+        let p = self.to_draw(x, y);
+        if let Some(b) = self.selection_box()
+            && button == Button::Select
+            && self.handle_rect(b).contains(x, y)
+        {
+            self.drag = Some(Drag::Scale {
+                anchor: Point::new(b.x0, b.y1),
+                start: b,
+                from: p,
+                to: p,
+            });
+            return Action::None;
+        }
+        let slop = (SLOP_PX / self.view.k()).round() as i32;
+        let hit = edit::object_at(&self.doc.drawing.objects, p, slop);
+        match (hit, button) {
+            (Some(i), Button::Adjust) => {
+                match self.selection.iter().position(|&s| s == i) {
+                    Some(at) => {
+                        self.selection.remove(at);
+                    }
+                    None => self.selection.push(i),
+                }
+                Action::Redraw
+            }
+            (Some(i), _) => {
+                if !self.selection.contains(&i) {
+                    self.selection = vec![i];
+                }
+                let from = self.point_at(x, y);
+                self.drag = Some(Drag::Move { from, to: from });
+                Action::Redraw
+            }
+            (None, button) => {
+                if button == Button::Select {
+                    self.selection.clear();
+                }
+                self.drag = Some(Drag::Band { from: p, to: p });
+                Action::Redraw
+            }
+        }
+    }
+
+    pub(super) fn pointer_moved(&mut self, x: i32, y: i32) -> Action {
+        let (p, snapped) = (self.to_draw(x, y), self.point_at(x, y));
+        match &mut self.drag {
+            Some(Drag::Move { to, .. }) => *to = snapped,
+            Some(Drag::Scale { to, .. } | Drag::Band { to, .. }) => *to = p,
+            Some(Drag::Slider { .. }) | None => match self.pending {
+                Some(Pending::Points { .. } | Pending::Corners { .. }) => {
+                    self.set_pending_point(snapped);
+                }
+                _ => return Action::None,
+            },
+        }
+        Action::Redraw
+    }
+
+    fn set_pending_point(&mut self, p: Point) {
+        if let Some(Pending::Points { at, .. } | Pending::Corners { at, .. }) = &mut self.pending {
+            *at = p;
+        }
+    }
+
+    pub(super) fn release(&mut self) -> Action {
+        let Some(drag) = self.drag.take() else {
+            return Action::None;
+        };
+        match drag {
+            Drag::Move { from, to } if from != to => {
+                let (dx, dy) = (to.x - from.x, to.y - from.y);
+                let selected = self.selection.clone();
+                self.doc.edit(|d| {
+                    for &i in &selected {
+                        edit::translate(&mut d.objects[i], dx, dy);
+                    }
+                });
+            }
+            Drag::Scale {
+                anchor,
+                start,
+                from,
+                to,
+            } => {
+                let s = scaling(anchor, start, from, to);
+                let selected = self.selection.clone();
+                let config = std::rc::Rc::clone(&self.config);
+                self.doc.edit(|d| scale_objects(d, &selected, &s, &config));
+            }
+            Drag::Band { from, to } => {
+                let band = Bbox::new(
+                    from.x.min(to.x),
+                    from.y.min(to.y),
+                    from.x.max(to.x),
+                    from.y.max(to.y),
+                );
+                let inside = self
+                    .doc
+                    .drawing
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| {
+                        edit::selectable(o)
+                            && o.bbox().is_some_and(|b| {
+                                band.contains(Point::new(b.x0, b.y0))
+                                    && band.contains(Point::new(b.x1, b.y1))
+                            })
+                    });
+                let found: Vec<usize> = inside.map(|(i, _)| i).collect();
+                for i in found {
+                    if !self.selection.contains(&i) {
+                        self.selection.push(i);
+                    }
+                }
+            }
+            Drag::Move { .. } | Drag::Slider { .. } => return Action::None,
+        }
+        Action::Redraw
+    }
+
+    /// A double click ends lines and curves.
+    pub(super) fn repeat(&mut self, _x: i32, _y: i32, count: u8) -> Action {
+        match (&mut self.pending, count) {
+            (Some(Pending::Points { points, .. }), 2) => {
+                points.dedup();
+                self.finish_pending()
+            }
+            _ => Action::None,
+        }
+    }
+
+    /// Keys while entering: text typing, Return ends, Escape abandons.
+    pub(super) fn pending_key(&mut self, stroke: Stroke) -> Option<Action> {
+        let plain = !stroke.ctrl;
+        match (&mut self.pending, stroke.key) {
+            (Some(_), Key::Escape) => {
+                self.pending = None;
+                Some(Action::Redraw)
+            }
+            (Some(Pending::Text { text, .. }), Key::Backspace) if plain => {
+                text.pop();
+                Some(Action::Redraw)
+            }
+            (Some(Pending::Text { .. } | Pending::Points { .. }), Key::Return) if plain => {
+                Some(self.finish_pending())
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn pending_char(&mut self, c: char) -> Action {
+        match (&mut self.pending, u8::try_from(u32::from(c))) {
+            (Some(Pending::Text { text, .. }), Ok(latin1)) => {
+                text.push(latin1);
+                Action::Redraw
+            }
+            _ => Action::None,
+        }
+    }
+
+    /// The object being entered as it would be added now.
+    pub(super) fn pending_object(&self) -> Option<Object> {
+        let style = &self.style;
+        Some(match self.pending.as_ref()? {
+            Pending::Points { points, at } => {
+                let mut all = points.clone();
+                if all.last() != Some(at) {
+                    all.push(*at);
+                }
+                let elements = match self.tool {
+                    Tool::Polygon => edit::polyline(&all, true),
+                    Tool::Curve => edit::smooth(&all, false),
+                    Tool::ClosedCurve => edit::smooth(&all, true),
+                    _ => edit::polyline(&all, false),
+                };
+                Object::Path(style.path(elements))
+            }
+            Pending::Corners { from, at } => {
+                let (a, b) = (
+                    Point::new(from.x.min(at.x), from.y.min(at.y)),
+                    Point::new(from.x.max(at.x), from.y.max(at.y)),
+                );
+                let elements = if self.tool == Tool::Ellipse {
+                    edit::ellipse(a, b)
+                } else {
+                    edit::rectangle(a, b)
+                };
+                Object::Path(style.path(elements))
+            }
+            Pending::Text { origin, text } => {
+                let number = self
+                    .doc
+                    .drawing
+                    .fonts()
+                    .and_then(|t| t.0.iter().find(|(_, n)| *n == style.font))
+                    .map_or(0, |(n, _)| *n);
+                let mut o = Object::Text(style.text(text.clone(), *origin, number));
+                edit::rebox(&mut o, &self.config.typeface(), self.doc.drawing.fonts());
+                o
+            }
+        })
+    }
+
+    /// Adds the object being entered to the drawing and selects it.
+    pub(super) fn finish_pending(&mut self) -> Action {
+        let Some(pending) = self.pending.take() else {
+            return Action::None;
+        };
+        let degenerate = match &pending {
+            Pending::Points { points, at } => points.len() < 2 && points.first() == Some(at),
+            Pending::Corners { from, at } => from.x == at.x || from.y == at.y,
+            Pending::Text { text, .. } => text.is_empty(),
+        };
+        if degenerate {
+            return Action::Redraw;
+        }
+        let pending = match pending {
+            Pending::Points { points, .. } => {
+                let at = *points.last().expect("not degenerate");
+                Pending::Points { points, at }
+            }
+            other => other,
+        };
+        let font = self.style.font.clone();
+        let is_text = matches!(pending, Pending::Text { .. });
+        self.pending = Some(pending);
+        let object = self.pending_object();
+        self.pending = None;
+        let Some(mut object) = object else {
+            return Action::Redraw;
+        };
+        let config = std::rc::Rc::clone(&self.config);
+        self.doc.edit(|d| {
+            if is_text {
+                let number = style::font_number(d, &font);
+                style::change_object(&mut object, &style::Change::Font(font), number);
+                edit::rebox(&mut object, &config.typeface(), d.fonts());
+            }
+            d.objects.push(object);
+        });
+        Action::Redraw
+    }
+
+    /// Whether a drag changes how objects look while it lasts.
+    pub(super) fn drag_moves_objects(&self) -> bool {
+        matches!(self.drag, Some(Drag::Move { .. } | Drag::Scale { .. }))
+    }
+
+    /// Applies a move or scale in progress to `d`.
+    pub(super) fn apply_drag(&self, d: &mut Drawing) {
+        match self.drag {
+            Some(Drag::Move { from, to }) => {
+                for &i in &self.selection {
+                    edit::translate(&mut d.objects[i], to.x - from.x, to.y - from.y);
+                }
+            }
+            Some(Drag::Scale {
+                anchor,
+                start,
+                from,
+                to,
+            }) => {
+                let s = scaling(anchor, start, from, to);
+                scale_objects(d, &self.selection, &s, &self.config);
+            }
+            _ => {}
+        }
+    }
+
+    /// The box around the selection, as currently shown.
+    pub(super) fn selection_box(&self) -> Option<Bbox> {
+        let shown = self.shown();
+        self.selection
+            .iter()
+            .filter_map(|&i| shown.objects.get(i).and_then(Object::bbox))
+            .reduce(Bbox::union)
+    }
+
+    fn handle_rect(&self, b: Bbox) -> Rect {
+        let r = self.window_box(b);
+        Rect::new(r.right() - HANDLE, r.bottom() - HANDLE, HANDLE, HANDLE)
+    }
+
+    /// Selection boxes, the scale handle, the band and the text caret.
+    pub(super) fn draw_overlays(&self, canvas: &mut Canvas) {
+        let clip = self.drawing_rect();
+        if let Some(b) = self.selection_box() {
+            frame_marching(canvas, self.window_box(b), clip);
+            let h = self.handle_rect(b);
+            if clip.contains(h.x, h.y) {
+                canvas.fill(h, BLACK);
+                canvas.frame(h, WHITE);
+            }
+        }
+        if let Some(Drag::Band { from, to }) = self.drag {
+            let band = Bbox::new(
+                from.x.min(to.x),
+                from.y.min(to.y),
+                from.x.max(to.x),
+                from.y.max(to.y),
+            );
+            frame_marching(canvas, self.window_box(band), clip);
+        }
+        if let (Some(Pending::Text { .. }), Some(Object::Text(t))) =
+            (&self.pending, self.pending_object())
+        {
+            let x = if t.text.is_empty() {
+                t.origin.x
+            } else {
+                t.bbox.x1
+            };
+            let size = t.size.1 as i32;
+            let r = self.window_box(Bbox::new(
+                x,
+                t.origin.y - size / 4,
+                x,
+                t.origin.y + size * 3 / 4,
+            ));
+            canvas.fill(Rect::new(r.x, r.y, 2, r.h), RED);
+        }
+    }
+}
+
+/// The scaling that moves the bottom right corner of `start` with the
+/// pointer from `from` to `to`, keeping `anchor` (its top left).
+fn scaling(anchor: Point, start: Bbox, from: Point, to: Point) -> Scale {
+    let ratio = |new: i32, old: i32| {
+        if old == 0 {
+            1.0
+        } else {
+            (f64::from(new) / f64::from(old)).max(0.01)
+        }
+    };
+    Scale {
+        anchor,
+        sx: ratio(start.x1 + to.x - from.x - anchor.x, start.x1 - anchor.x),
+        sy: ratio(anchor.y - start.y0 - (to.y - from.y), anchor.y - start.y0),
+    }
+}
+
+fn scale_objects(d: &mut Drawing, selected: &[usize], s: &Scale, config: &crate::config::Config) {
+    let table = d.fonts().cloned();
+    for &i in selected {
+        edit::scale(&mut d.objects[i], s);
+        edit::rebox(&mut d.objects[i], &config.typeface(), table.as_ref());
+    }
+}
+
+fn draw_icon(canvas: &mut Canvas, r: Rect, icon: &[&str], ink: u32) {
+    let (w, h) = (icon[0].len() as i32 * 2, icon.len() as i32 * 2);
+    let (x0, y0) = (r.x + (r.w - w) / 2, r.y + (r.h - h) / 2);
+    for (dy, row) in icon.iter().enumerate() {
+        for (dx, _) in row.bytes().enumerate().filter(|(_, b)| *b == b'X') {
+            canvas.fill(Rect::new(x0 + dx as i32 * 2, y0 + dy as i32 * 2, 2, 2), ink);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Input, run_str, test_editor};
+    use super::*;
+    use crate::drawfile::Element;
+
+    fn press(ed: &mut Editor, (x, y): (i32, i32), button: Button) -> Action {
+        ed.handle(Input::Press { x, y, button })
+    }
+
+    fn drag(ed: &mut Editor, from: (i32, i32), to: (i32, i32)) {
+        press(ed, from, Button::Select);
+        ed.handle(Input::Motion { x: to.0, y: to.1 });
+        ed.handle(Input::Release {
+            button: Button::Select,
+        });
+    }
+
+    fn paths(ed: &Editor) -> Vec<&crate::drawfile::Path> {
+        ed.doc
+            .drawing
+            .objects
+            .iter()
+            .filter_map(|o| match o {
+                Object::Path(p) => Some(p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rectangles_take_two_clicks() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Rectangle\"");
+        press(&mut ed, (100, 100), Button::Select);
+        ed.handle(Input::Motion { x: 200, y: 150 });
+        assert!(ed.doc.drawing.objects.is_empty(), "not yet added");
+        press(&mut ed, (200, 150), Button::Select);
+        let p = paths(&ed);
+        assert_eq!(p.len(), 1);
+        let b = ed.window_box(p[0].bbox);
+        assert_eq!((b.x, b.y, b.w, b.h), (100, 100, 100, 50));
+    }
+
+    #[test]
+    fn lines_end_with_adjust_return_or_double_click() {
+        let finishes: [fn(&mut Editor); 3] = [
+            |ed| {
+                press(ed, (200, 200), Button::Adjust);
+            },
+            |ed| {
+                press(ed, (200, 200), Button::Select);
+                ed.handle(Input::Key(Stroke::plain(Key::Return)));
+            },
+            |ed| {
+                press(ed, (200, 200), Button::Select);
+                ed.handle(Input::Repeat {
+                    x: 200,
+                    y: 200,
+                    count: 2,
+                });
+            },
+        ];
+        for (i, finish) in finishes.into_iter().enumerate() {
+            let mut ed = test_editor();
+            run_str(&mut ed, "TOOL \"Line\"");
+            press(&mut ed, (100, 100), Button::Select);
+            press(&mut ed, (150, 120), Button::Select);
+            finish(&mut ed);
+            let p = paths(&ed);
+            assert_eq!(p.len(), 1, "finish {i}");
+            assert_eq!(p[0].elements.len(), 3, "finish {i}: {:?}", p[0].elements);
+        }
+    }
+
+    #[test]
+    fn escape_abandons_entry() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Curve\"");
+        press(&mut ed, (100, 100), Button::Select);
+        press(&mut ed, (150, 120), Button::Select);
+        ed.handle(Input::Key(Stroke::plain(Key::Escape)));
+        assert!(ed.pending.is_none());
+        assert!(ed.doc.drawing.objects.is_empty());
+    }
+
+    #[test]
+    fn select_move_and_scale() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Rectangle\"");
+        press(&mut ed, (100, 100), Button::Select);
+        press(&mut ed, (200, 150), Button::Select);
+        run_str(&mut ed, "TOOL \"Select\"");
+        drag(&mut ed, (150, 125), (170, 135));
+        assert_eq!(ed.selection, vec![0]);
+        let b = ed.window_box(paths(&ed)[0].bbox);
+        assert_eq!((b.x, b.y, b.w, b.h), (120, 110, 100, 50), "moved");
+        drag(
+            &mut ed,
+            (b.right() - 2, b.bottom() - 2),
+            (b.right() + 98, b.bottom() + 48),
+        );
+        let b = ed.window_box(paths(&ed)[0].bbox);
+        assert_eq!((b.x, b.y, b.w, b.h), (120, 110, 200, 100), "scaled");
+        assert!(ed.doc.undo());
+        assert!(ed.doc.undo());
+        let b = ed.window_box(paths(&ed)[0].bbox);
+        assert_eq!((b.x, b.y), (100, 100), "undone");
+    }
+
+    #[test]
+    fn band_and_adjust_selection() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Ellipse\"");
+        for (a, b) in [
+            ((100, 100), (150, 150)),
+            ((200, 100), (250, 150)),
+            ((300, 100), (350, 150)),
+        ] {
+            press(&mut ed, a, Button::Select);
+            press(&mut ed, b, Button::Select);
+        }
+        run_str(&mut ed, "TOOL \"Select\"");
+        drag(&mut ed, (90, 90), (260, 160));
+        assert_eq!(ed.selection, vec![0, 1]);
+        press(&mut ed, (125, 125), Button::Adjust);
+        assert_eq!(ed.selection, vec![1]);
+        press(&mut ed, (325, 125), Button::Adjust);
+        assert_eq!(ed.selection, vec![1, 2]);
+        press(&mut ed, (400, 300), Button::Select);
+        assert!(ed.selection.is_empty());
+    }
+
+    #[test]
+    fn text_is_typed_and_gets_a_font() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Text\"");
+        press(&mut ed, (100, 200), Button::Select);
+        "Hix".chars().for_each(|c| {
+            ed.handle(Input::Char(c));
+        });
+        ed.handle(Input::Key(Stroke::plain(Key::Backspace)));
+        ed.handle(Input::Key(Stroke::plain(Key::Return)));
+        let texts: Vec<_> = ed
+            .doc
+            .drawing
+            .objects
+            .iter()
+            .filter_map(|o| match o {
+                Object::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].string(), "Hi");
+        let fonts = ed.doc.drawing.fonts().expect("font table added");
+        assert_eq!(fonts.name(texts[0].font()), Some("Homerton.Medium"));
+        assert!(texts[0].bbox.x1 > texts[0].bbox.x0);
+    }
+
+    #[test]
+    fn grid_lock_snaps_points() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "GRIDLOCK");
+        run_str(&mut ed, "TOOL \"Line\"");
+        press(&mut ed, (103, 97), Button::Select);
+        press(&mut ed, (203, 97), Button::Adjust);
+        let p = paths(&ed);
+        for e in &p[0].elements {
+            for q in e.points() {
+                let step = ed.grid_snap();
+                assert_eq!((q.x % step, q.y % step), (0, 0), "{q:?}");
+            }
+        }
+        assert!(matches!(p[0].elements[0], Element::Move(_)));
+    }
+
+    #[test]
+    fn toolbox_buttons_choose_tools() {
+        let mut ed = test_editor();
+        let r = ed.toolbox_rect();
+        for (i, tool) in TOOLS.into_iter().enumerate() {
+            press(
+                &mut ed,
+                (r.x + 10, r.y + 10 + i as i32 * BUTTON),
+                Button::Select,
+            );
+            assert_eq!(ed.tool, tool);
+        }
+    }
+}

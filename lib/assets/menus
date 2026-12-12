@@ -1,0 +1,212 @@
+| drawplus default menus, in the syntax of Zap's Menus source files.
+| Only commands drawplus implements appear here; a test keeps it that way.
+| Override with ~/.config/drawplus/menus
+
+.Draw.Window "Draw"
+	"Misc"		> .Misc
+	"Save"		SAVE > .Save
+	"Style"		> .Style
+	"Enter"		> .Enter
+	"Select"		> .Select
+	"Transform"		> .Transform
+	"Zoom"		> .Zoom
+	"Grid"		> .Grid
+	-
+	"Undo"		UNDO
+	"Redo"		REDO
+
+.Misc "Misc"
+	"Open..."		OPEN
+	"New drawing"		NEWFILE
+	"Paper"		> .Misc.Paper
+	-
+	"Close"		CLOSEWINDOW
+
+.Misc.Paper "Paper"
+	"A0"		PAPER "A0"
+	"A1"		PAPER "A1"
+	"A2"		PAPER "A2"
+	"A3"		PAPER "A3"
+	"A4"		PAPER "A4"
+	"A5"		PAPER "A5"
+	-
+	"Landscape"		LANDSCAPE
+
+.Save "Save"
+	"Save"		QUICKSAVE
+	"Save as..."		SAVE
+
+.Style "Style"
+	"Line width"		> .Style.Width
+	"Line colour"		> .Style.Line
+	"Fill colour"		> .Style.Fill
+	"Line pattern"		> .Style.Pattern
+	"Join"		> .Style.Join
+	"Start cap"		> .Style.Start
+	"End cap"		> .Style.End
+	"Winding rule"		> .Style.Winding
+	-
+	"Font name"		> .Style.Font
+	"Font size"		> .Style.Size
+	"Text colour"		> .Style.Text
+
+.Style.Width "Width"
+	"Thin"		WIDTH 0
+	"0.25 pt"		WIDTH 160
+	"0.5 pt"		WIDTH 320
+	"1 pt"		WIDTH 640
+	"2 pt"		WIDTH 1280
+	"4 pt"		WIDTH 2560
+	"8 pt"		WIDTH 5120
+
+.Style.Line "Line colour"
+	"None"		LINECOLOUR "none"
+	-
+	"White"		LINECOLOUR &FFFFFF
+	"Grey 1"		LINECOLOUR &DDDDDD
+	"Grey 2"		LINECOLOUR &BBBBBB
+	"Grey 3"		LINECOLOUR &999999
+	"Grey 4"		LINECOLOUR &777777
+	"Grey 5"		LINECOLOUR &555555
+	"Grey 6"		LINECOLOUR &333333
+	"Black"		LINECOLOUR &000000
+	"Dark blue"		LINECOLOUR &004499
+	"Yellow"		LINECOLOUR &EEEE00
+	"Green"		LINECOLOUR &00CC00
+	"Red"		LINECOLOUR &DD0000
+	"Cream"		LINECOLOUR &EEEEBB
+	"Dark green"		LINECOLOUR &558800
+	"Orange"		LINECOLOUR &FFBB00
+	"Light blue"		LINECOLOUR &00BBFF
+
+.Style.Fill "Fill colour"
+	"None"		FILLCOLOUR "none"
+	-
+	"White"		FILLCOLOUR &FFFFFF
+	"Grey 1"		FILLCOLOUR &DDDDDD
+	"Grey 2"		FILLCOLOUR &BBBBBB
+	"Grey 3"		FILLCOLOUR &999999
+	"Grey 4"		FILLCOLOUR &777777
+	"Grey 5"		FILLCOLOUR &555555
+	"Grey 6"		FILLCOLOUR &333333
+	"Black"		FILLCOLOUR &000000
+	"Dark blue"		FILLCOLOUR &004499
+	"Yellow"		FILLCOLOUR &EEEE00
+	"Green"		FILLCOLOUR &00CC00
+	"Red"		FILLCOLOUR &DD0000
+	"Cream"		FILLCOLOUR &EEEEBB
+	"Dark green"		FILLCOLOUR &558800
+	"Orange"		FILLCOLOUR &FFBB00
+	"Light blue"		FILLCOLOUR &00BBFF
+
+.Style.Text "Text colour"
+	"White"		TEXTCOLOUR &FFFFFF
+	"Grey 1"		TEXTCOLOUR &DDDDDD
+	"Grey 2"		TEXTCOLOUR &BBBBBB
+	"Grey 3"		TEXTCOLOUR &999999
+	"Grey 4"		TEXTCOLOUR &777777
+	"Grey 5"		TEXTCOLOUR &555555
+	"Grey 6"		TEXTCOLOUR &333333
+	"Black"		TEXTCOLOUR &000000
+	"Dark blue"		TEXTCOLOUR &004499
+	"Yellow"		TEXTCOLOUR &EEEE00
+	"Green"		TEXTCOLOUR &00CC00
+	"Red"		TEXTCOLOUR &DD0000
+	"Cream"		TEXTCOLOUR &EEEEBB
+	"Dark green"		TEXTCOLOUR &558800
+	"Orange"		TEXTCOLOUR &FFBB00
+	"Light blue"		TEXTCOLOUR &00BBFF
+
+.Style.Pattern "Pattern"
+	"Solid"		PATTERN 0
+	"Dashed"		PATTERN 1
+	"Dotted"		PATTERN 2
+	"Dash dot"		PATTERN 3
+
+.Style.Join "Join"
+	"Mitred"		JOIN "Mitred"
+	"Round"		JOIN "Round"
+	"Bevelled"		JOIN "Bevelled"
+
+.Style.Start "Start cap"
+	"Butt"		STARTCAP "Butt"
+	"Round"		STARTCAP "Round"
+	"Square"		STARTCAP "Square"
+	"Triangle"		STARTCAP "Triangle"
+
+.Style.End "End cap"
+	"Butt"		ENDCAP "Butt"
+	"Round"		ENDCAP "Round"
+	"Square"		ENDCAP "Square"
+	"Triangle"		ENDCAP "Triangle"
+
+.Style.Winding "Winding"
+	"Non-zero"		WINDING "NonZero"
+	"Even-odd"		WINDING "EvenOdd"
+
+.Style.Font "Font"
+	"Homerton Medium"		FONT "Homerton.Medium"
+	"Homerton Medium Oblique"		FONT "Homerton.Medium.Oblique"
+	"Homerton Bold"		FONT "Homerton.Bold"
+	"Homerton Bold Oblique"		FONT "Homerton.Bold.Oblique"
+	"Trinity Medium"		FONT "Trinity.Medium"
+	"Trinity Medium Italic"		FONT "Trinity.Medium.Italic"
+	"Trinity Bold"		FONT "Trinity.Bold"
+	"Trinity Bold Italic"		FONT "Trinity.Bold.Italic"
+	"Corpus Medium"		FONT "Corpus.Medium"
+	"Corpus Medium Oblique"		FONT "Corpus.Medium.Oblique"
+	"Corpus Bold"		FONT "Corpus.Bold"
+	"Corpus Bold Oblique"		FONT "Corpus.Bold.Oblique"
+
+.Style.Size "Size"
+	"8 pt"		FONTSIZE 8
+	"10 pt"		FONTSIZE 10
+	"12 pt"		FONTSIZE 12
+	"14 pt"		FONTSIZE 14
+	"18 pt"		FONTSIZE 18
+	"24 pt"		FONTSIZE 24
+	"36 pt"		FONTSIZE 36
+	"48 pt"		FONTSIZE 48
+	"72 pt"		FONTSIZE 72
+
+.Enter "Enter"
+	"Select"		TOOL "Select"
+	"Lines"		TOOL "Line"
+	"Closed lines"		TOOL "Polygon"
+	"Curve"		TOOL "Curve"
+	"Closed curve"		TOOL "ClosedCurve"
+	"Rectangle"		TOOL "Rectangle"
+	"Ellipse"		TOOL "Ellipse"
+	"Text"		TOOL "Text"
+
+.Select "Select"
+	"Select all"		SELECTALL
+	"Clear selection"		CLEARSEL
+	-
+	"Copy"		COPY
+	"Delete"		DELETE
+	-
+	"Group"		GROUP
+	"Ungroup"		UNGROUP
+	-
+	"To front"		TOFRONT
+	"To back"		TOBACK
+
+.Transform "Transform"
+	"Flip horizontally"		FLIP "Horizontal"
+	"Flip vertically"		FLIP "Vertical"
+	-
+	"Magnify 2"		MAGNIFY 200
+	"Magnify 1/2"		MAGNIFY 50
+
+.Zoom "Zoom"
+	"1:4"		ZOOM "1:4"
+	"1:2"		ZOOM "1:2"
+	"1:1"		ZOOM "1:1"
+	"2:1"		ZOOM "2:1"
+	"4:1"		ZOOM "4:1"
+	"8:1"		ZOOM "8:1"
+
+.Grid "Grid"
+	"Show"		GRIDSHOW
+	"Lock"		GRIDLOCK

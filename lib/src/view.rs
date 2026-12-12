@@ -11,6 +11,21 @@ pub const UNITS_PER_PIXEL: f64 = 512.0;
 /// A4 portrait, 210 x 297 mm.
 pub const PAPER: Bbox = Bbox::new(0, 0, mm(210), mm(297));
 
+/// The paper A0 to A5 (`size` 0 to 5), portrait or landscape.
+pub fn paper(size: u8, landscape: bool) -> Bbox {
+    const MM: [(i32, i32); 6] = [
+        (841, 1189),
+        (594, 841),
+        (420, 594),
+        (297, 420),
+        (210, 297),
+        (148, 210),
+    ];
+    let (w, h) = MM[usize::from(size.min(5))];
+    let (w, h) = if landscape { (h, w) } else { (w, h) };
+    Bbox::new(0, 0, mm(w), mm(h))
+}
+
 /// Draw units for `n` millimetres.
 pub const fn mm(n: i32) -> i32 {
     ((n as i64 * UNITS_PER_INCH as i64 * 10 + 127) / 254) as i32
@@ -110,6 +125,19 @@ mod tests {
                 (again.x - under.x).abs() <= 256 && (again.y - under.y).abs() <= 256,
                 "{zoom:?}: {again:?} vs {under:?}"
             );
+        }
+    }
+
+    #[test]
+    fn paper_sizes() {
+        let cases = [
+            (4, false, PAPER),
+            (4, true, Bbox::new(0, 0, mm(297), mm(210))),
+            (0, false, Bbox::new(0, 0, mm(841), mm(1189))),
+            (9, false, Bbox::new(0, 0, mm(148), mm(210))),
+        ];
+        for (size, landscape, want) in cases {
+            assert_eq!(paper(size, landscape), want, "A{size}");
         }
     }
 

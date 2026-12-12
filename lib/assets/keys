@@ -1,0 +1,38 @@
+| drawplus default key bindings, Zap Keys file syntax:
+| [s][c]Key  COMMAND[:COMMAND...]   s = Shift, c = Ctrl
+| Override with ~/.config/drawplus/keys
+
+F3	SAVE
+cF3	QUICKSAVE
+cO	OPEN
+cN	NEWFILE
+cF2	CLOSEWINDOW
+cZ	UNDO
+cY	REDO
+cA	SELECTALL
+cK	CLEARSEL
+cC	COPY
+Delete	DELETE
+Backspace	DELETE
+cG	GROUP
+scG	UNGROUP
+cF	TOFRONT
+cB	TOBACK
+cL	GRIDLOCK
+cR	GRIDSHOW
+Escape	ESCAPE
+F1	TOOL "Select"
+F2	TOOL "Line"
+F4	TOOL "Curve"
+F5	TOOL "Rectangle"
+F6	TOOL "Ellipse"
+F7	TOOL "Text"
+Up	SCROLL "Up"
+Down	SCROLL "Down"
+Left	SCROLL "Left"
+Right	SCROLL "Right"
+PageUp	SCROLL "PageUp"
+PageDown	SCROLL "PageDown"
+c1	ZOOM "1:1"
+c2	ZOOM "2:1"
+c4	ZOOM "4:1"

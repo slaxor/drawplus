@@ -1,0 +1,77 @@
+//! Everything windows share: the toolkit font, key bindings, menus and
+//! outline fonts.
+
+use wimp::font::Font;
+use wimp::keymap::{Keymap, KeymapError};
+use wimp::menus::{MenuSet, MenusError};
+
+use crate::fonts::Fonts;
+use crate::render::Typeface;
+
+/// Bundled keys source, overridable by the user.
+pub const DEFAULT_KEYS: &str = include_str!("../assets/keys");
+/// Bundled menus source, overridable by the user.
+pub const DEFAULT_MENUS: &str = include_str!("../assets/menus");
+
+/// Shared configuration.
+pub struct Config {
+    pub font: Font,
+    pub keys: Keymap,
+    pub menus: MenuSet,
+    pub fonts: Fonts,
+}
+
+/// A configuration source that failed to parse.
+#[derive(Debug)]
+pub enum ConfigError {
+    Keys(KeymapError),
+    Menus(MenusError),
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigError::Keys(e) => e.fmt(f),
+            ConfigError::Menus(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl Config {
+    /// Bundled keys and menus with no outline fonts, for tests.
+    pub fn builtin() -> Self {
+        Self::from_sources(DEFAULT_KEYS, DEFAULT_MENUS, Fonts::none())
+            .expect("bundled config is valid")
+    }
+
+    /// Builds a configuration from keys and menus sources.
+    pub fn from_sources(keys: &str, menus: &str, fonts: Fonts) -> Result<Self, ConfigError> {
+        Ok(Self {
+            font: Font::spleen(),
+            keys: Keymap::parse(keys).map_err(ConfigError::Keys)?,
+            menus: MenuSet::parse(menus, &[]).map_err(ConfigError::Menus)?,
+            fonts,
+        })
+    }
+
+    /// What text rendering needs.
+    pub fn typeface(&self) -> Typeface<'_> {
+        Typeface {
+            fonts: &self.fonts,
+            system: self.font.base(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_has_window_menu() {
+        let config = Config::builtin();
+        assert!(config.menus.get("Draw.Window").is_some());
+    }
+}
