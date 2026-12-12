@@ -130,7 +130,8 @@ impl Editor {
     }
 
     fn with_document(doc: Document, config: Rc<Config>) -> Editor {
-        let options = doc.drawing.options().unwrap_or_default();
+        let settings = config.settings.borrow().clone();
+        let options = doc.drawing.options().unwrap_or(settings.options);
         let mut view = View {
             zoom: options.zoom,
             ..View::default()
@@ -142,17 +143,16 @@ impl Editor {
             view.top = view.top.min(b.y1 + crate::view::mm(10));
         }
         let layers = Layers::from_drawing(&doc.drawing);
-        let settings = config.settings.borrow().clone();
         let doc_settings = DocSettings::from_drawing(&doc.drawing);
         Editor {
             picker: None,
             carrying: None,
             units: doc_settings.units.unwrap_or(settings.units),
             doc_settings,
-            rulers: settings.rulers,
+            rulers: doc_settings.rulers.unwrap_or(settings.rulers),
             shift: false,
             pointer: None,
-            library_pane: settings.library,
+            library_pane: doc_settings.library.unwrap_or(settings.library),
             pane_top: 0,
             menu_target: None,
             thumbs: libpane::Thumbs::default(),

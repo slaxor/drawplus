@@ -33,12 +33,7 @@ impl Editor {
 
     /// The spacing as typed, e.g. `2.54mm` or `0.1in`.
     pub(super) fn grid_spacing_text(&self) -> String {
-        let (spacing, unit) = if self.options.grid_cm {
-            (self.options.grid_spacing * 10.0, Unit::Mm)
-        } else {
-            (self.options.grid_spacing, Unit::In)
-        };
-        format!("{}{}", trimmed(spacing), unit.name())
+        units::grid_text(self.options.grid_spacing, self.options.grid_cm)
     }
 
     /// Sets the spacing from a typed length; Draw keeps it in
@@ -47,12 +42,7 @@ impl Editor {
         let Some((value, unit)) = units::parse_length(text, self.units) else {
             return self.say(format!("Not a length: {text}"));
         };
-        let (spacing, cm) = match unit {
-            Unit::Mm => (value / 10.0, true),
-            Unit::Cm => (value, true),
-            Unit::In => (value, false),
-            Unit::Pt => (value / 72.0, false),
-        };
+        let (spacing, cm) = units::grid_spacing(value, unit);
         self.options.grid_spacing = spacing;
         self.options.grid_cm = cm;
         self.say(format!("Grid every {}", self.grid_spacing_text()))
@@ -115,12 +105,6 @@ fn cross(canvas: &mut Canvas, x: i32, y: i32, clip: Rect) {
             canvas.put(x + dx, y + dy, GRID_DOT);
         }
     }
-}
-
-/// `v` with at most four decimals and no trailing zeros.
-fn trimmed(v: f64) -> String {
-    let text = format!("{v:.4}");
-    text.trim_end_matches('0').trim_end_matches('.').into()
 }
 
 #[cfg(test)]

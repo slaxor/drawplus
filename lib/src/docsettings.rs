@@ -1,7 +1,8 @@
 //! Settings that belong to a drawing, kept inside its Draw file in an
 //! object of drawplus' own (type [`KIND`]) that other programs skip as
-//! an unknown object: `name value` lines like the settings file. The
-//! grid and zoom live in Draw's own options object instead.
+//! an unknown object: `name value` lines like the settings file. Paper,
+//! grid and zoom live in Draw's own options object instead. What a
+//! drawing does not set comes from the defaults.
 
 use crate::drawfile::{Bbox, Drawing, Object, Opaque};
 use crate::units::Unit;
@@ -13,8 +14,11 @@ pub const KIND: u32 = 0x4D;
 /// What a drawing keeps about how it is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DocSettings {
-    /// Units of rulers and measurements; `None` uses the user's default.
+    /// Units of rulers and measurements.
     pub units: Option<Unit>,
+    pub rulers: Option<bool>,
+    /// The library pane beside the drawing.
+    pub library: Option<bool>,
 }
 
 impl DocSettings {
@@ -32,9 +36,17 @@ impl DocSettings {
             .take_while(|&&b| b != 0)
             .map(|&b| char::from(b))
             .collect();
-        for line in text.lines() {
-            if let Some(("units", value)) = line.split_once(' ') {
-                s.units = Unit::parse(value);
+        let on = |value: &str| match value {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        };
+        for (name, value) in text.lines().filter_map(|l| l.split_once(' ')) {
+            match name {
+                "units" => s.units = Unit::parse(value),
+                "rulers" => s.rulers = on(value),
+                "library" => s.library = on(value),
+                _ => {}
             }
         }
         s
@@ -75,9 +87,17 @@ impl DocSettings {
 
     /// The lines, NUL terminated and padded to a word.
     fn to_bytes(self) -> Vec<u8> {
+        let on = |b: bool| if b { "on" } else { "off" };
+        let lines = [
+            ("units", self.units.map(Unit::name)),
+            ("rulers", self.rulers.map(on)),
+            ("library", self.library.map(on)),
+        ];
         let mut text = String::new();
-        if let Some(u) = self.units {
-            text.push_str(&format!("units {}\n", u.name()));
+        for (name, value) in lines {
+            if let Some(value) = value {
+                text.push_str(&format!("{name} {value}\n"));
+            }
         }
         let mut data = text.into_bytes();
         data.push(0);
@@ -92,13 +112,24 @@ mod tests {
     use crate::drawfile;
 
     #[test]
-    fn units_survive_the_file() {
-        let cases = [None, Some(Unit::In), Some(Unit::Mm)];
-        for units in cases {
+    fn settings_survive_the_file() {
+        let cases = [
+            DocSettings::default(),
+            DocSettings {
+                units: Some(Unit::In),
+                ..DocSettings::default()
+            },
+            DocSettings {
+                units: Some(Unit::Mm),
+                rulers: Some(false),
+                library: Some(true),
+            },
+        ];
+        for settings in cases {
             let mut d = Drawing::default();
-            DocSettings { units }.store(&mut d);
+            settings.store(&mut d);
             let read = drawfile::parse(&drawfile::write(&d)).expect("a Draw file");
-            assert_eq!(DocSettings::from_drawing(&read).units, units);
+            assert_eq!(DocSettings::from_drawing(&read), settings);
         }
     }
 

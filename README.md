@@ -62,10 +62,14 @@ uses an old DrawPlus or Vector library instead. With the grid locked a
 placed object moves by whole grid steps, so what was on the grid when it
 was stored lands on the grid again.
 
-Units, rulers and the library pane are remembered in
-`~/.config/drawplus/settings`. A drawing keeps the units chosen for it in
-an object of type &4D of drawplus' own, next to the layer names; the grid
-and zoom go in Draw's own options object.
+Units, rulers and the library pane belong to the drawing: changing them
+changes this drawing only, and they are saved in it, in an object of
+type &4D of drawplus' own next to the layer names. Paper, grid and zoom
+go in Draw's own options object, as Draw does. Drawings without settings
+of their own use the defaults in `~/.config/drawplus/settings`
+(millimetres, rulers and library pane shown); Grid → Make default makes
+the current drawing's units, rulers, library pane, paper and grid the
+defaults, which new drawings start with.
 
 Menu → Save → Export SVG writes the shown layers as SVG, in points:
 paths with their colours, widths, joins, caps and dashes; text and text

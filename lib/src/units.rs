@@ -79,6 +79,32 @@ pub fn parse_length(s: &str, default: Unit) -> Option<(f64, Unit)> {
     (value.is_finite() && value > 0.0).then_some((value, unit))
 }
 
+/// A grid spacing as Draw's options object keeps it: in centimetres
+/// (`true`) or inches.
+pub fn grid_spacing(value: f64, unit: Unit) -> (f64, bool) {
+    match unit {
+        Unit::Mm => (value / 10.0, true),
+        Unit::Cm => (value, true),
+        Unit::In => (value, false),
+        Unit::Pt => (value / 72.0, false),
+    }
+}
+
+/// A grid spacing from Draw's options as typed: `10mm`, `0.1in`.
+pub fn grid_text(spacing: f64, cm: bool) -> String {
+    let (value, unit) = if cm {
+        (spacing * 10.0, Unit::Mm)
+    } else {
+        (spacing, Unit::In)
+    };
+    let text = format!("{value:.4}");
+    format!(
+        "{}{}",
+        text.trim_end_matches('0').trim_end_matches('.'),
+        unit.name()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +123,20 @@ mod tests {
         ];
         for (text, want) in cases {
             assert_eq!(parse_length(text, Unit::Pt), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn grid_spacings() {
+        let cases = [
+            ((2.54, Unit::Mm), (0.254, true), "2.54mm"),
+            ((1.0, Unit::Cm), (1.0, true), "10mm"),
+            ((0.1, Unit::In), (0.1, false), "0.1in"),
+            ((36.0, Unit::Pt), (0.5, false), "0.5in"),
+        ];
+        for ((value, unit), stored, text) in cases {
+            assert_eq!(grid_spacing(value, unit), stored);
+            assert_eq!(grid_text(stored.0, stored.1), text);
         }
     }
 

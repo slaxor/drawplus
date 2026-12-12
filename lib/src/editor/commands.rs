@@ -347,22 +347,27 @@ pub static COMMANDS: &[Command] = &[
             }
         },
     ),
-    cmd("RULERS", "Toggle the rulers", |ed, _| {
+    cmd("RULERS", "Toggle this drawing's rulers", |ed, _| {
         ed.rulers = !ed.rulers;
-        let rulers = ed.rulers;
+        ed.doc_settings.rulers = Some(ed.rulers);
         ed.clamp_view();
-        ed.remember(|s| s.rulers = rulers)
+        Action::Redraw
     }),
-    cmd("LIBPANE", "Toggle the library pane", |ed, _| {
+    cmd("LIBPANE", "Toggle this drawing's library pane", |ed, _| {
         ed.library_pane = !ed.library_pane;
-        let shown = ed.library_pane;
+        ed.doc_settings.library = Some(ed.library_pane);
         ed.clamp_view();
-        ed.remember(|s| s.library = shown)
+        Action::Redraw
     }),
     cmd(
         "UNITS",
-        "Units of rulers and measurements: \"mm\", \"cm\", \"in\" or \"pt\"",
+        "This drawing's units: \"mm\", \"cm\", \"in\" or \"pt\"; saved with it",
         |ed, call| ed.set_units(call.str().unwrap_or_default()),
+    ),
+    cmd(
+        "MAKEDEFAULT",
+        "Make this drawing's units, rulers, library pane, paper and grid the defaults",
+        |ed, _| ed.make_default(),
     ),
     cmd(
         "PAPER",

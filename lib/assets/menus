@@ -241,6 +241,8 @@
 	-
 	"Rulers"		RULERS
 	"Units"		> .Grid.Units
+	-
+	"Make default"		MAKEDEFAULT
 
 .Grid.Spacing "Spacing"
 	"1 mm"		GRIDSPACING "1mm"

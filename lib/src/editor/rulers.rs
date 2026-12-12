@@ -6,7 +6,7 @@ use wimp::palette::{BLACK, GREY1, GREY4, RED};
 
 use super::tools::{Drag, Pending};
 use super::{Action, Editor};
-use crate::drawfile::{Bbox, Point};
+use crate::drawfile::{Bbox, Options, Point};
 use crate::settings::Settings;
 use crate::units::Unit;
 
@@ -33,22 +33,30 @@ impl Editor {
             Some(unit) => {
                 self.units = unit;
                 self.doc_settings.units = Some(unit);
-                self.remember(|s| s.units = unit)
+                Action::Redraw
             }
             None => self.say("UNITS needs \"mm\", \"cm\", \"in\" or \"pt\""),
         }
     }
 
-    /// Changes the settings new windows start with and saves them.
-    pub(super) fn remember(&mut self, change: impl FnOnce(&mut Settings)) -> Action {
-        let saved = {
-            let mut settings = self.config.settings.borrow_mut();
-            change(&mut settings);
-            settings.save()
+    /// Makes this window's settings the defaults: for drawings without
+    /// their own, and for the paper and grid of new drawings.
+    pub(super) fn make_default(&mut self) -> Action {
+        let defaults = Settings {
+            path: self.config.settings.borrow().path.clone(),
+            units: self.units,
+            rulers: self.rulers,
+            library: self.library_pane,
+            options: Options {
+                zoom: (1, 1),
+                ..self.options
+            },
         };
+        let saved = defaults.save();
+        self.config.settings.replace(defaults);
         match saved {
-            Ok(()) => Action::Redraw,
-            Err(e) => self.say(format!("Settings not saved: {e}")),
+            Ok(()) => self.say("These are now the defaults"),
+            Err(e) => self.say(format!("Defaults not saved: {e}")),
         }
     }
 
@@ -230,32 +238,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn units_and_rulers_are_kept_for_next_time() {
+    fn make_default_sets_what_new_drawings_get() {
         let path = std::env::temp_dir().join(format!("drawplus-settings-{}", std::process::id()));
         let mut ed = test_editor();
         ed.config.settings.borrow_mut().path = Some(path.clone());
         run_str(&mut ed, "UNITS \"in\"");
         run_str(&mut ed, "RULERS");
+        run_str(&mut ed, "GRIDSPACING \"0.1in\"");
+        run_str(&mut ed, "MAKEDEFAULT");
+        run_str(&mut ed, "UNITS \"cm\"");
+        run_str(&mut ed, "RULERS");
         let text = std::fs::read_to_string(&path).expect("settings written");
         std::fs::remove_file(&path).expect("cleanup");
         let (kept, problems) = Settings::parse(&text);
         assert_eq!(
-            (kept.units, kept.rulers, problems.len()),
-            (Unit::In, false, 0)
+            (
+                kept.units,
+                kept.rulers,
+                kept.options.grid_cm,
+                problems.len()
+            ),
+            (Unit::In, false, false, 0)
+        );
+        let fresh = Editor::new(std::rc::Rc::clone(&ed.config));
+        assert_eq!((fresh.units, fresh.rulers), (Unit::In, false));
+        assert_eq!(
+            fresh.grid_spacing_text(),
+            "0.1in",
+            "new drawings get the grid"
         );
     }
 
     #[test]
-    fn a_drawing_keeps_its_units() {
+    fn a_drawing_keeps_its_settings() {
         let path = std::env::temp_dir().join(format!("drawplus-units-{},aff", std::process::id()));
         let mut ed = test_editor();
         ed.doc.path = Some(path.clone());
         run_str(&mut ed, "UNITS \"in\"");
+        run_str(&mut ed, "RULERS");
+        run_str(&mut ed, "LIBPANE");
         run_str(&mut ed, "QUICKSAVE");
         let config = std::rc::Rc::new(crate::config::Config::builtin());
         let reopened = Editor::open(path.clone(), config).expect("saved");
         std::fs::remove_file(&path).expect("cleanup");
-        assert_eq!(reopened.units, Unit::In);
+        assert_eq!(
+            (reopened.units, reopened.rulers, reopened.library_pane),
+            (Unit::In, false, false)
+        );
     }
 
     #[test]
