@@ -5,6 +5,7 @@
 mod commands;
 mod files;
 mod help;
+mod library;
 mod pathedit;
 mod prompt;
 mod scroll;
@@ -89,8 +90,10 @@ pub struct Editor {
     options: Options,
     /// Layer names, visibility and the current layer.
     layers: Layers,
-    /// The file picker of Open and Save, while it is shown.
-    picker: Option<FilePicker>,
+    /// The file picker and what its file is for, while it is shown.
+    picker: Option<(FilePicker, files::Purpose)>,
+    /// The library object being placed.
+    carrying: Option<library::Carry>,
 }
 
 impl Editor {
@@ -119,6 +122,7 @@ impl Editor {
         let layers = Layers::from_drawing(&doc.drawing);
         Editor {
             picker: None,
+            carrying: None,
             layers,
             doc,
             config,
@@ -303,7 +307,9 @@ impl Editor {
 
     /// What the mouse does now, for the status line.
     fn hint(&self) -> &'static str {
-        if self.editing.is_some() {
+        if self.carrying.is_some() {
+            "Library: Select places a copy, Adjust places another; Escape stops"
+        } else if self.editing.is_some() {
             "Points: drag them; Adjust on a segment adds one; Delete removes; Escape ends"
         } else {
             self.tool.hint()
@@ -365,7 +371,7 @@ impl Editor {
     /// applied and a shape being entered added.
     fn shown(&self) -> Cow<'_, Drawing> {
         let entering = self.pending_object();
-        if !self.drag_moves_objects() && entering.is_none() {
+        if !self.drag_moves_objects() && entering.is_none() && self.carrying.is_none() {
             return Cow::Borrowed(&self.doc.drawing);
         }
         let mut d = self.doc.drawing.clone();
@@ -373,6 +379,7 @@ impl Editor {
         if let Some(object) = entering {
             d.objects.push(object);
         }
+        self.show_carried(&mut d);
         Cow::Owned(d)
     }
 

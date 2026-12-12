@@ -7,6 +7,7 @@ use std::rc::Rc;
 use drawplus::config::{self, Config};
 use drawplus::editor::{Action, Editor};
 use drawplus::fonts::Fonts;
+use drawplus::library::Library;
 use wimp::frontend::{
     self, Click, ResizeDrag, Surface, Sway, map_button, map_key, wheel_lines, window_below,
 };
@@ -20,6 +21,8 @@ use winit::window::{Fullscreen, ResizeDirection, Window, WindowId};
 
 const APP: &str = "drawplus";
 const WINDOW_SIZE: (u32, u32) = (800, 600);
+/// The library in the config directory, with DrawLib's filetype.
+const LIBRARY_FILE: &str = "library,810";
 
 /// One open window and the editor it shows.
 struct Win {
@@ -88,7 +91,24 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn load_config() -> Result<Config, Box<dyn Error>> {
     let keys = frontend::read_config(APP, "keys", config::DEFAULT_KEYS)?;
     let menus = frontend::read_config(APP, "menus", config::DEFAULT_MENUS)?;
-    Ok(Config::from_sources(&keys, &menus, Fonts::system())?)
+    let config = Config::from_sources(&keys, &menus, Fonts::system())?;
+    config.library.replace(load_library());
+    Ok(config)
+}
+
+/// The library kept in the config directory. One that cannot be read is
+/// left alone: drawplus starts with an empty library not tied to it.
+fn load_library() -> Library {
+    let Some(path) = frontend::config_dir(APP).map(|d| d.join(LIBRARY_FILE)) else {
+        return Library::default();
+    };
+    if !path.exists() {
+        return Library::at(path);
+    }
+    Library::load(&path).unwrap_or_else(|e| {
+        eprintln!("{APP}: {}: {e}", path.display());
+        Library::default()
+    })
 }
 
 impl ApplicationHandler for App {

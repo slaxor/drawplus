@@ -1,13 +1,25 @@
 //! Changing objects: moving, scaling, recomputing bounding boxes, and
 //! building new paths for the drawing tools.
 
-use crate::drawfile::{Bbox, Element, FontTable, Object, Opaque, Path, Point, Text, Transform};
+use crate::drawfile::{
+    Bbox, Element, FontTable, Group, Object, Opaque, Path, Point, Text, Transform,
+};
 use crate::images;
 use crate::render::Typeface;
 use crate::text;
 
 /// Bézier control distance for a quarter circle of radius 1.
 const KAPPA: f64 = 0.552_284_75;
+
+/// A group of `objects`, unnamed, boxed around them.
+pub fn group(objects: Vec<Object>) -> Object {
+    Object::Group(Group {
+        high: 0,
+        bbox: union(&objects).unwrap_or_default(),
+        name: [b' '; 12],
+        objects,
+    })
+}
 
 /// Moves an object by `dx, dy` draw units.
 pub fn translate(object: &mut Object, dx: i32, dy: i32) {

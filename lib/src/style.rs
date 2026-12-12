@@ -191,18 +191,7 @@ pub fn font_number(drawing: &mut Drawing, name: &str) -> u8 {
     let Object::FontTable(table) = &mut drawing.objects[at] else {
         unreachable!("index of the font table")
     };
-    if let Some((n, _)) = table.0.iter().find(|(_, f)| f == name) {
-        return *n;
-    }
-    let n = table
-        .0
-        .iter()
-        .map(|(n, _)| *n)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
-    table.0.push((n, name.into()));
-    n
+    table.number(name)
 }
 
 #[cfg(test)]

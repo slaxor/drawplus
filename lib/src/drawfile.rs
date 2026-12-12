@@ -324,6 +324,22 @@ impl FontTable {
             .find(|(n, _)| *n == number)
             .map(|(_, name)| name.as_str())
     }
+
+    /// The number of font `name`, adding it when missing.
+    pub fn number(&mut self, name: &str) -> u8 {
+        if let Some((n, _)) = self.0.iter().find(|(_, f)| f == name) {
+            return *n;
+        }
+        let n = self
+            .0
+            .iter()
+            .map(|(n, _)| *n)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.0.push((n, name.into()));
+        n
+    }
 }
 
 /// Any Draw object.
@@ -596,6 +612,13 @@ pub fn parse(bytes: &[u8]) -> Result<Drawing, Error> {
     })
 }
 
+/// Reads one object, e.g. the one inside a library object.
+pub fn parse_object(bytes: &[u8]) -> Result<Object, Error> {
+    Reader { bytes }
+        .object(0, bytes.len())
+        .map(|(object, _)| object)
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
 }
@@ -812,6 +835,13 @@ pub fn write(drawing: &Drawing) -> Vec<u8> {
     w.bytes.extend_from_slice(&drawing.creator);
     w.bbox(drawing.bbox);
     drawing.objects.iter().for_each(|o| w.object(o));
+    w.bytes
+}
+
+/// One object as stored in a file.
+pub fn object_bytes(object: &Object) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.object(object);
     w.bytes
 }
 

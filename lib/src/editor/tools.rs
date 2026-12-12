@@ -271,8 +271,18 @@ pub(super) enum Pending {
     },
 }
 
+/// `p` on the nearest multiple of `step`, if there is one.
+pub(super) fn snap(p: Point, step: Option<i32>) -> Point {
+    let Some(step) = step else {
+        return p;
+    };
+    let on = |v: i32| (f64::from(v) / f64::from(step)).round() as i32 * step;
+    Point::new(on(p.x), on(p.y))
+}
+
 impl Editor {
     pub(super) fn set_tool(&mut self, tool: Tool) -> Action {
+        self.carrying = None;
         self.finish_pending();
         self.tool = tool;
         self.editing = None;
@@ -338,16 +348,18 @@ impl Editor {
 
     /// The draw point under the pointer, on the grid when it is locked.
     fn point_at(&self, x: i32, y: i32) -> Point {
-        let p = self.to_draw(x, y);
-        if !self.options.grid_locked {
-            return p;
-        }
-        let step = self.grid_snap();
-        let snap = |v: i32| (f64::from(v) / f64::from(step)).round() as i32 * step;
-        Point::new(snap(p.x), snap(p.y))
+        snap(self.to_draw(x, y), self.snap_step())
+    }
+
+    /// The step points snap to; `None` while the grid is not locked.
+    pub(super) fn snap_step(&self) -> Option<i32> {
+        self.options.grid_locked.then(|| self.grid_snap())
     }
 
     pub(super) fn drawing_press(&mut self, x: i32, y: i32, button: Button) -> Action {
+        if self.carrying.is_some() {
+            return self.place(button);
+        }
         let p = self.point_at(x, y);
         match self.tool {
             Tool::Select => match self.edit_press(x, y, button) {
@@ -453,6 +465,10 @@ impl Editor {
 
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) -> Action {
         let (p, snapped) = (self.to_draw(x, y), self.point_at(x, y));
+        if let (None, Some(carry)) = (&self.drag, &mut self.carrying) {
+            carry.at = snapped;
+            return Action::Redraw;
+        }
         match &mut self.drag {
             Some(Drag::Move { to, .. } | Drag::Point { to, .. }) => *to = snapped,
             Some(Drag::Scale { to, .. } | Drag::Rotate { to, .. } | Drag::Band { to, .. }) => {

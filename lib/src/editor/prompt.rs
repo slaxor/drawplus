@@ -1,15 +1,19 @@
-//! The status line as a prompt: file names to save or open, and the
-//! question before discarding changes.
+//! The status line as a prompt: angles, names, and the question before
+//! discarding changes.
 
 use wimp::keymap::{Key, Stroke};
 
 use super::{Action, Editor};
 
 /// What the prompt asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Ask {
     Rotate,
     LayerName(u8),
+    /// The name to store the selection under in the library.
+    LibraryAdd,
+    /// A new name for this library object.
+    LibraryRename(String),
     ConfirmClose,
 }
 
@@ -21,9 +25,11 @@ pub(super) struct Prompt {
 
 impl Prompt {
     pub(super) fn label(&self) -> String {
-        match self.ask {
+        match &self.ask {
             Ask::Rotate => "Rotate by degrees (anticlockwise): ".into(),
             Ask::LayerName(n) => format!("Name of layer {n}: "),
+            Ask::LibraryAdd => "Add to library as: ".into(),
+            Ask::LibraryRename(from) => format!("Rename {from} to: "),
             Ask::ConfirmClose => "Drawing modified, discard changes? (y/n) ".into(),
         }
     }
@@ -80,6 +86,8 @@ impl Editor {
                 self.layers.get_mut(n).name = Some(text.trim().into());
                 Action::Redraw
             }
+            Ask::LibraryAdd => self.library_store(text.trim()),
+            Ask::LibraryRename(from) => self.library_rename(&from, text.trim()),
             Ask::Rotate => match (text.trim().parse::<f64>(), self.selection_box()) {
                 (Ok(degrees), Some(b)) => {
                     self.rotate_selection(super::commands::centre(b), degrees)

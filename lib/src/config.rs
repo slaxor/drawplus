@@ -1,11 +1,14 @@
-//! Everything windows share: the toolkit font, key bindings, menus and
-//! outline fonts.
+//! Everything windows share: the toolkit font, key bindings, menus,
+//! outline fonts and the object library.
+
+use std::cell::RefCell;
 
 use wimp::font::Font;
 use wimp::keymap::{Keymap, KeymapError};
 use wimp::menus::{MenuSet, MenusError};
 
 use crate::fonts::Fonts;
+use crate::library::Library;
 use crate::render::{Pictures, Typeface};
 
 /// Bundled keys source, overridable by the user.
@@ -21,6 +24,8 @@ pub struct Config {
     pub fonts: Fonts,
     /// Decoded sprites and JPEGs, shared by all windows.
     pub pictures: Pictures,
+    /// Named objects to place into any drawing.
+    pub library: RefCell<Library>,
 }
 
 /// A configuration source that failed to parse.
@@ -56,6 +61,7 @@ impl Config {
             menus: MenuSet::parse(menus, &[]).map_err(ConfigError::Menus)?,
             fonts,
             pictures: Pictures::default(),
+            library: RefCell::default(),
         })
     }
 

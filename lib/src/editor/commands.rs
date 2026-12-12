@@ -6,10 +6,11 @@ use std::rc::Rc;
 use wimp::command::{Arg, Call};
 use wimp::popups::MenuHost;
 
+use super::library;
 use super::prompt::Ask;
 use super::tools::Tool;
 use super::{Action, Editor};
-use crate::drawfile::{Bbox, Cap, Colour, Group, Join, Object, Point};
+use crate::drawfile::{Bbox, Cap, Colour, Join, Object, Point};
 use crate::edit::{self, Linear, Scale};
 use crate::layers;
 use crate::points::{self, PointRef};
@@ -140,11 +141,54 @@ pub static COMMANDS: &[Command] = &[
         "ESCAPE",
         "Abandon what is being entered, or clear the selection",
         |ed, _| {
-            if ed.pending.take().is_none() && ed.editing.take().is_none() {
+            if ed.carrying.take().is_none()
+                && ed.pending.take().is_none()
+                && ed.editing.take().is_none()
+            {
                 ed.selection.clear();
             }
             Action::Redraw
         },
+    ),
+    cmd(
+        "LIBPLACE",
+        "Pick up a library object to place copies of it",
+        |ed, call| match library::name_arg(call) {
+            Some(name) => ed.carry(name),
+            None => ed.say("LIBPLACE needs a library object's name"),
+        },
+    ),
+    cmd(
+        "LIBADD",
+        "Add the selection to the library under a name",
+        |ed, _| ed.library_add(),
+    ),
+    cmd(
+        "LIBRENAME",
+        "Rename a library object",
+        |ed, call| match library::name_arg(call) {
+            Some(name) => {
+                let name = name.to_owned();
+                ed.ask(Ask::LibraryRename(name.clone()), &name)
+            }
+            None => ed.say("LIBRENAME needs a library object's name"),
+        },
+    ),
+    cmd(
+        "LIBDELETE",
+        "Delete a library object",
+        |ed, call| match library::name_arg(call) {
+            Some(name) => ed.library_delete(name),
+            None => ed.say("LIBDELETE needs a library object's name"),
+        },
+    ),
+    cmd("LIBLOAD", "Use the library in another file", |ed, _| {
+        ed.pick_library_load()
+    }),
+    cmd(
+        "LIBSAVE",
+        "Save the library to another file and keep it there",
+        |ed, _| ed.pick_library_save(),
     ),
     cmd(
         "PATHMOVE",
@@ -502,6 +546,12 @@ impl MenuHost for Editor {
         if name == "LAYERS" {
             return Some(self.layers_menu());
         }
+        if name == "LIBRARY" {
+            return Some(self.library_menu());
+        }
+        if let Some(i) = name.strip_prefix("LIB").and_then(|i| i.parse().ok()) {
+            return self.library_object_menu(i);
+        }
         let n: u8 = name.strip_prefix("LAYER")?.parse().ok()?;
         let entry = |label: &str, command: String| Entry {
             label: label.into(),
@@ -716,16 +766,7 @@ fn group(ed: &mut Editor, _: &Call) -> Action {
     let at = selected.iter().max().copied().unwrap_or(0) + 1 - selected.len();
     ed.doc.edit(|d| {
         let members = take_selected(&mut d.objects, &selected);
-        let bbox = edit::union(&members).unwrap_or_default();
-        d.objects.insert(
-            at,
-            Object::Group(Group {
-                high: 0,
-                bbox,
-                name: [b' '; 12],
-                objects: members,
-            }),
-        );
+        d.objects.insert(at, edit::group(members));
     });
     ed.selection = vec![at];
     Action::Redraw

@@ -11,6 +11,7 @@ pub mod editor;
 pub mod fonts;
 pub mod images;
 pub mod layers;
+pub mod library;
 pub mod points;
 pub mod render;
 pub mod style;

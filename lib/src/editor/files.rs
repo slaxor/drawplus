@@ -1,38 +1,64 @@
-//! Open and Save through wimp's file picker, drawn over the window.
+//! Files through wimp's file picker, drawn over the window: drawings to
+//! open and save, libraries to load and save.
 
 use std::path::PathBuf;
 
 use wimp::canvas::{Canvas, Rect};
-use wimp::filepicker::{FilePicker, PickEvent, PickMode};
+use wimp::filepicker::{FilePicker, PickEvent};
 use wimp::input::Input;
 
 use super::{Action, Editor};
 use crate::drawfile;
+use crate::library::{self, Library};
+
+/// What the chosen file is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Save,
+    Open,
+    LoadLibrary,
+    SaveLibrary,
+}
 
 impl Editor {
     /// Shows the picker for saving under a new name.
     pub(super) fn pick_save(&mut self) -> Action {
         let picker = FilePicker::save(self.doc.path.as_deref());
-        self.show_picker(picker.typed(drawfile::FILETYPE, "DrawFile"))
+        self.show_picker(picker.typed(drawfile::FILETYPE, "DrawFile"), Purpose::Save)
     }
 
     /// Shows the picker for opening a file in a new window.
     pub(super) fn pick_open(&mut self) -> Action {
-        self.show_picker(FilePicker::open(self.doc.path.as_deref()))
+        let picker = FilePicker::open(self.doc.path.as_deref());
+        self.show_picker(picker, Purpose::Open)
     }
 
-    fn show_picker(&mut self, picker: FilePicker) -> Action {
+    /// Shows the picker for a library file to use instead.
+    pub(super) fn pick_library_load(&mut self) -> Action {
+        let current = self.config.library.borrow().path.clone();
+        self.show_picker(FilePicker::open(current.as_deref()), Purpose::LoadLibrary)
+    }
+
+    /// Shows the picker for saving the library to another file, which it
+    /// is then kept in.
+    pub(super) fn pick_library_save(&mut self) -> Action {
+        let current = self.config.library.borrow().path.clone();
+        let picker = FilePicker::save(current.as_deref()).typed(library::FILETYPE, "Library");
+        self.show_picker(picker, Purpose::SaveLibrary)
+    }
+
+    fn show_picker(&mut self, picker: FilePicker, purpose: Purpose) -> Action {
         self.popups.close();
         self.prompt = None;
-        self.picker = Some(picker);
+        self.picker = Some((picker, purpose));
         Action::Redraw
     }
 
     /// Input while the picker is open; `None` when it is not.
     pub(super) fn picker_input(&mut self, input: Input) -> Option<Action> {
-        let picker = self.picker.as_mut()?;
+        let (picker, purpose) = self.picker.as_mut()?;
+        let purpose = *purpose;
         let bounds = Rect::new(0, 0, self.layout.w, self.layout.h);
-        let mode = picker.mode();
         Some(match picker.handle(input, bounds, &self.config.font) {
             PickEvent::None => Action::None,
             PickEvent::Redraw => Action::Redraw,
@@ -42,23 +68,36 @@ impl Editor {
             }
             PickEvent::Chosen(path) => {
                 self.picker = None;
-                self.picked(mode, path)
+                Action::Redraw.and(self.picked(purpose, path))
             }
         })
     }
 
-    fn picked(&mut self, mode: PickMode, path: PathBuf) -> Action {
-        match mode {
-            PickMode::Open => Action::Open(path),
-            PickMode::Save => {
+    fn picked(&mut self, purpose: Purpose, path: PathBuf) -> Action {
+        match purpose {
+            Purpose::Open => Action::Open(path),
+            Purpose::Save => {
                 self.doc.path = Some(path);
-                Action::Redraw.and(self.save())
+                self.save()
+            }
+            Purpose::LoadLibrary => match Library::load(&path) {
+                Ok(loaded) => {
+                    let count = loaded.names().len();
+                    self.carrying = None;
+                    self.config.library.replace(loaded);
+                    self.say(format!("Library {}: {count} objects", path.display()))
+                }
+                Err(e) => self.say(format!("{}: {e}", path.display())),
+            },
+            Purpose::SaveLibrary => {
+                self.config.library.borrow_mut().path = Some(path.clone());
+                self.library_saved(format!("Library saved to {}", path.display()))
             }
         }
     }
 
     pub(super) fn draw_picker(&self, canvas: &mut Canvas) {
-        if let Some(picker) = &self.picker {
+        if let Some((picker, _)) = &self.picker {
             let bounds = Rect::new(0, 0, self.layout.w, self.layout.h);
             picker.draw(canvas, bounds, &self.config.font);
         }
@@ -87,7 +126,7 @@ mod tests {
         let path = wimp::filetype::with(&typed_name, drawfile::FILETYPE);
         let mut ed = test_editor();
         run_str(&mut ed, "QUICKSAVE");
-        let picker = ed
+        let (picker, _) = ed
             .picker
             .as_ref()
             .expect("untitled drawings ask for a name");

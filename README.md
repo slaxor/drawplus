@@ -40,6 +40,15 @@ layers. Layer names, hidden and locked layers are kept in an object of
 type &4C of drawplus' own (DrawPlus' own settings format is not
 published); other programs skip it.
 
+The object library works as in DrawPlus and Vector: Menu → Library → Add
+selection stores the selection under a name, choosing a name picks up a
+copy to place, Select places it, Adjust places it and keeps another in
+hand. The library is kept in `~/.config/drawplus/library,810` (DrawLib,
+filetype &810, the format DrawPlus and Vector use), saved after every
+change; Load library uses an old DrawPlus or Vector library instead. With
+the grid locked a placed object moves by whole grid steps, so what was on
+the grid when it was stored lands on the grid again.
+
 ## Build & test
 
 ```sh

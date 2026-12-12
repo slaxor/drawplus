@@ -11,6 +11,7 @@
 	"Transform"		> .Transform
 	"Path"		> .Path
 	"Layers"		> LAYERS
+	"Library"		> LIBRARY
 	"Zoom"		> .Zoom
 	"Grid"		> .Grid
 	-

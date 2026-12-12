@@ -1,0 +1,333 @@
+//! The object library in a window: storing the selection under a name,
+//! and carrying a library object with the pointer to place copies.
+
+use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use wimp::command::{Arg, Call};
+use wimp::input::Button;
+use wimp::menus::{Entry, MenuDef, Submenu};
+
+use super::prompt::Ask;
+use super::tools::snap;
+use super::{Action, Editor};
+use crate::drawfile::{Drawing, Object, Point};
+use crate::edit;
+use crate::library::Library;
+
+/// A library object following the pointer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Carry {
+    pub(super) name: String,
+    pub(super) at: Point,
+}
+
+impl Editor {
+    /// Starts carrying library object `name`.
+    pub(super) fn carry(&mut self, name: &str) -> Action {
+        if self.config.library.borrow().get(name).is_none() {
+            return self.say(format!("No {name} in the library"));
+        }
+        self.finish_pending();
+        self.editing = None;
+        let at = self.carry_at();
+        self.carrying = Some(Carry {
+            name: name.into(),
+            at,
+        });
+        Action::Redraw
+    }
+
+    /// Where a newly picked object appears: the middle of the view.
+    fn carry_at(&self) -> Point {
+        let r = self.drawing_rect();
+        snap(self.to_draw(r.x + r.w / 2, r.y + r.h / 2), self.snap_step())
+    }
+
+    /// Places a copy of the carried object: Select places it and stops
+    /// carrying, Adjust places it and carries on.
+    pub(super) fn place(&mut self, button: Button) -> Action {
+        let Some(carry) = self.carrying.clone() else {
+            return Action::None;
+        };
+        if button == Button::Select {
+            self.carrying = None;
+        }
+        let layer = self.layers.current;
+        let (config, step) = (Rc::clone(&self.config), self.snap_step());
+        let mut placed = None;
+        self.doc.edit(|d| {
+            if let Some(mut object) = instance(&config.library.borrow(), &carry, d, step) {
+                object.set_layer(layer);
+                d.objects.push(object);
+                placed = Some(d.objects.len() - 1);
+            }
+        });
+        self.selection = placed.into_iter().collect();
+        Action::Redraw
+    }
+
+    /// The carried object as placed now, added to `d` for showing.
+    pub(super) fn show_carried(&self, d: &mut Drawing) {
+        let Some(carry) = &self.carrying else {
+            return;
+        };
+        let library = self.config.library.borrow();
+        if let Some(object) = instance(&library, carry, d, self.snap_step()) {
+            d.objects.push(object);
+        }
+    }
+
+    /// Asks for the name to store the selection under.
+    pub(super) fn library_add(&mut self) -> Action {
+        if self.selection.is_empty() {
+            return self.say("Select what to add to the library");
+        }
+        self.ask(Ask::LibraryAdd, "")
+    }
+
+    /// Stores the selection, in drawing order, as `name`.
+    pub(super) fn library_store(&mut self, name: &str) -> Action {
+        let mut selected = self.selection.clone();
+        selected.sort_unstable();
+        let objects: Vec<Object> = selected
+            .iter()
+            .map(|&i| self.doc.drawing.objects[i].clone())
+            .collect();
+        let added =
+            self.config
+                .library
+                .borrow_mut()
+                .add(name, &objects, self.doc.drawing.fonts(), now());
+        match added {
+            Ok(replaced) => {
+                let verb = if replaced { "Replaced" } else { "Added" };
+                self.library_saved(format!("{verb} {name} in the library"))
+            }
+            Err(e) => self.say(e),
+        }
+    }
+
+    pub(super) fn library_rename(&mut self, from: &str, to: &str) -> Action {
+        let renamed = self.config.library.borrow_mut().rename(from, to);
+        match renamed {
+            Ok(()) => self.library_saved(format!("Renamed {from} to {to}")),
+            Err(e) => self.say(e),
+        }
+    }
+
+    pub(super) fn library_delete(&mut self, name: &str) -> Action {
+        if !self.config.library.borrow_mut().remove(name) {
+            return self.say(format!("No {name} in the library"));
+        }
+        if self.carrying.as_ref().is_some_and(|c| c.name == name) {
+            self.carrying = None;
+        }
+        self.library_saved(format!("Deleted {name} from the library"))
+    }
+
+    /// Writes the changed library to its file, then says `done`.
+    pub(super) fn library_saved(&mut self, done: String) -> Action {
+        let saved = self.config.library.borrow().save();
+        match saved {
+            Ok(()) => self.say(done),
+            Err(e) => self.say(format!("{done}, but the library was not saved: {e}")),
+        }
+    }
+
+    /// The Library menu: the objects, then what can be done.
+    pub(super) fn library_menu(&self) -> MenuDef {
+        let library = self.config.library.borrow();
+        let mut entries: Vec<Entry> = library
+            .names()
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| Entry {
+                label: name.into(),
+                command: Some(format!("LIBPLACE \"{name}\"")),
+                submenu: Some(Submenu::Dynamic(format!("LIB{i}"))),
+                separator_after: false,
+            })
+            .collect();
+        if let Some(last) = entries.last_mut() {
+            last.separator_after = true;
+        }
+        let actions = [
+            ("Add selection...", "LIBADD"),
+            ("Load library...", "LIBLOAD"),
+            ("Save library as...", "LIBSAVE"),
+        ];
+        entries.extend(actions.map(|(label, command)| entry(label, command.into())));
+        MenuDef {
+            title: "Library".into(),
+            entries,
+        }
+    }
+
+    /// The menu of library object `i`.
+    pub(super) fn library_object_menu(&self, i: usize) -> Option<MenuDef> {
+        let library = self.config.library.borrow();
+        let name = *library.names().get(i)?;
+        Some(MenuDef {
+            title: name.into(),
+            entries: vec![
+                entry("Place", format!("LIBPLACE \"{name}\"")),
+                entry("Rename...", format!("LIBRENAME \"{name}\"")),
+                entry("Delete", format!("LIBDELETE \"{name}\"")),
+            ],
+        })
+    }
+}
+
+/// The carried object as placed now, its fonts added to `d`. The middle
+/// of the object goes to the pointer; with the grid locked (`step`) the
+/// move is a whole number of grid steps, so what was on the grid stays
+/// on it.
+fn instance(
+    library: &Library,
+    carry: &Carry,
+    d: &mut Drawing,
+    step: Option<i32>,
+) -> Option<Object> {
+    let mut object = library.instance(&carry.name, d)?;
+    let b = object.bbox()?;
+    let middle = snap(Point::new((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2), step);
+    edit::translate(&mut object, carry.at.x - middle.x, carry.at.y - middle.y);
+    Some(object)
+}
+
+fn entry(label: &str, command: String) -> Entry {
+    Entry {
+        label: label.into(),
+        command: Some(command),
+        submenu: None,
+        separator_after: false,
+    }
+}
+
+/// The library object a command names.
+pub(super) fn name_arg(call: &Call) -> Option<&str> {
+    match &call.arg {
+        Some(Arg::Str(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// Seconds since 1970, as library objects keep the time.
+fn now() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Input, run_str, test_editor};
+    use super::*;
+    use crate::drawfile::Bbox;
+    use crate::style::Style;
+    use wimp::keymap::{Key, Stroke};
+
+    fn square(ed: &mut Editor, x: i32, y: i32, size: i32) {
+        let elements = edit::rectangle(Point::new(x, y), Point::new(x + size, y + size));
+        let object = Object::Path(Style::default().path(elements));
+        ed.doc.edit(|d| d.objects.push(object));
+    }
+
+    fn typed(ed: &mut Editor, s: &str) {
+        s.chars().for_each(|c| {
+            ed.handle(Input::Char(c));
+        });
+        ed.handle(Input::Key(Stroke::plain(Key::Return)));
+    }
+
+    /// Clicks at window pixel `x, y`; the draw point there.
+    fn click(ed: &mut Editor, (x, y): (i32, i32), button: Button) -> Point {
+        ed.handle(Input::Motion { x, y });
+        ed.handle(Input::Press { x, y, button });
+        ed.to_draw(x, y)
+    }
+
+    fn boxes(ed: &Editor) -> Vec<Bbox> {
+        ed.doc
+            .drawing
+            .objects
+            .iter()
+            .filter_map(Object::bbox)
+            .collect()
+    }
+
+    /// An editor whose library holds `part`, a 2000 unit square stored
+    /// from (300, 300), off the grid.
+    fn with_part() -> Editor {
+        let mut ed = test_editor();
+        square(&mut ed, 300, 300, 2000);
+        ed.selection = vec![0];
+        run_str(&mut ed, "LIBADD");
+        typed(&mut ed, "part");
+        ed.doc.edit(|d| d.objects.clear());
+        ed.selection.clear();
+        ed
+    }
+
+    #[test]
+    fn the_selection_goes_into_the_library_under_a_name() {
+        let ed = with_part();
+        assert_eq!(ed.config.library.borrow().names(), ["part"]);
+        assert_eq!(ed.message.as_deref(), Some("Added part in the library"));
+        assert!(ed.library_menu().entries.iter().any(|e| e.label == "part"));
+    }
+
+    #[test]
+    fn select_places_one_adjust_places_more() {
+        let mut ed = with_part();
+        run_str(&mut ed, "LIBPLACE \"part\"");
+        let at = [
+            click(&mut ed, (200, 200), Button::Adjust),
+            click(&mut ed, (400, 200), Button::Select),
+        ];
+        assert_eq!(ed.selection, [1], "the last one placed");
+        click(&mut ed, (300, 300), Button::Select);
+        let middles: Vec<Point> = boxes(&ed)
+            .iter()
+            .map(|b| Point::new((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2))
+            .collect();
+        assert_eq!(middles, at, "Select stopped carrying");
+    }
+
+    #[test]
+    fn with_the_grid_locked_placing_moves_by_whole_steps() {
+        let mut ed = with_part();
+        run_str(&mut ed, "GRIDLOCK");
+        let step = ed.grid_snap();
+        run_str(&mut ed, "LIBPLACE \"part\"");
+        click(&mut ed, (313, 177), Button::Select);
+        let b = boxes(&ed)[0];
+        assert_eq!(((b.x0 - 300) % step, (b.y0 - 300) % step), (0, 0), "{b:?}");
+    }
+
+    #[test]
+    fn escape_stops_and_new_objects_go_on_the_current_layer() {
+        let mut ed = with_part();
+        ed.layers.current = 3;
+        run_str(&mut ed, "LIBPLACE \"part\"");
+        ed.handle(Input::Key(Stroke::plain(Key::Escape)));
+        assert!(ed.carrying.is_none());
+        run_str(&mut ed, "LIBPLACE \"part\"");
+        click(&mut ed, (200, 200), Button::Select);
+        assert_eq!(ed.doc.drawing.objects[0].layer(), 3);
+    }
+
+    #[test]
+    fn rename_and_delete() {
+        let mut ed = with_part();
+        run_str(&mut ed, "LIBRENAME \"part\"");
+        ed.handle(Input::Key(Stroke::plain(Key::Backspace)));
+        typed(&mut ed, "s");
+        assert_eq!(ed.config.library.borrow().names(), ["pars"]);
+        run_str(&mut ed, "LIBDELETE \"pars\"");
+        assert!(ed.config.library.borrow().names().is_empty());
+        run_str(&mut ed, "LIBPLACE \"pars\"");
+        assert!(ed.carrying.is_none());
+    }
+}
