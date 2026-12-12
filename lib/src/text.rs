@@ -16,6 +16,8 @@ pub struct Shape {
     /// The glyphs, absent for empty or blank text.
     pub path: Option<Path>,
     pub bbox: Bbox,
+    /// How far the text runs along its baseline, in draw units.
+    pub advance: i32,
 }
 
 /// Where `text` puts its glyphs.
@@ -44,6 +46,7 @@ pub fn shape(text: &Text, fonts: &Fonts, table: Option<&FontTable>, system: &Fac
     Shape {
         path: builder.finish(),
         bbox: Bbox::new(min(xs), min(ys), max(xs), max(ys)),
+        advance: width.round() as i32,
     }
 }
 

@@ -54,7 +54,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -302,6 +302,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "drawplus"
 version = "0.1.0"
 dependencies = [
+ "jpeg-decoder",
  "tiny-skia",
  "ttf-parser",
  "wimp",
@@ -540,6 +541,12 @@ dependencies = [
  "getrandom",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"
@@ -988,7 +995,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1746,7 +1753,7 @@ dependencies = [
 [[package]]
 name = "wimp"
 version = "0.1.0"
-source = "git+https://github.com/slaxor/wimp#6690a0163f35f3abfbd3fc55e3ed21d26cb3c2ed"
+source = "git+https://github.com/slaxor/wimp#1befe5ac716018a836c1cc71a8f159564ce6270c"
 dependencies = [
  "arboard",
  "softbuffer",

@@ -2,6 +2,7 @@
 //! building new paths for the drawing tools.
 
 use crate::drawfile::{Bbox, Element, FontTable, Object, Opaque, Path, Point, Text, Transform};
+use crate::images;
 use crate::render::Typeface;
 use crate::text;
 
@@ -121,7 +122,14 @@ pub fn scale(object: &mut Object, s: &Scale) {
         Object::Group(g) => g.objects.iter_mut().for_each(|o| scale(o, s)),
         Object::Tagged(t) => scale(&mut t.object, s),
         Object::Opaque(o) if o.kind == 5 => o.bbox = s.bbox(o.bbox),
-        Object::Opaque(_) | Object::FontTable(_) => {}
+        Object::Opaque(o) => {
+            if let Some(layout) = images::layout(o.kind) {
+                images::transform_placed(&mut o.data, layout, [s.sx, 0.0, 0.0, s.sy], |p| {
+                    s.point(p)
+                });
+            }
+        }
+        Object::FontTable(_) => {}
     }
 }
 
@@ -182,8 +190,9 @@ impl Linear {
     }
 }
 
-/// Rotates or mirrors paths and text, also inside groups; text becomes
-/// transformed text. Sprites, text areas and JPEGs stay as they are.
+/// Rotates or mirrors paths, text and pictures, also inside groups; text
+/// becomes transformed text, a sprite a transformed sprite. Text areas
+/// stay as they are.
 /// Bounding boxes are left for [`rebox`].
 pub fn linear(object: &mut Object, l: &Linear) {
     match object {
@@ -200,7 +209,18 @@ pub fn linear(object: &mut Object, l: &Linear) {
         }
         Object::Group(g) => g.objects.iter_mut().for_each(|o| linear(o, l)),
         Object::Tagged(t) => linear(&mut t.object, l),
-        Object::Opaque(_) | Object::FontTable(_) => {}
+        Object::Opaque(o) => {
+            if o.kind == 5
+                && let Some(data) = images::transformed_sprite(&o.data, o.bbox)
+            {
+                o.kind = 13;
+                o.data = data;
+            }
+            if let Some(layout) = images::layout(o.kind) {
+                images::transform_placed(&mut o.data, layout, l.m, |p| l.point(p));
+            }
+        }
+        Object::FontTable(_) => {}
     }
 }
 
@@ -217,7 +237,17 @@ pub fn rebox(object: &mut Object, typeface: &Typeface, table: Option<&FontTable>
             rebox(&mut t.object, typeface, table);
             t.bbox = t.object.bbox().unwrap_or(t.bbox);
         }
-        Object::Opaque(_) | Object::FontTable(_) => {}
+        Object::Opaque(o) => {
+            let placed = images::layout(o.kind).and_then(|layout| {
+                let m = images::matrix(&o.data, layout.matrix)?;
+                Some(images::placed_bbox(
+                    m,
+                    images::natural_size(o.kind, &o.data)?,
+                ))
+            });
+            o.bbox = placed.unwrap_or(o.bbox);
+        }
+        Object::FontTable(_) => {}
     }
 }
 
@@ -528,6 +558,28 @@ mod tests {
         let l = Linear::rotation(Point::new(10, 20), 90.0);
         (0..4).for_each(|_| linear(&mut o, &l));
         assert_eq!(o, start);
+    }
+
+    #[test]
+    fn rotated_sprites_become_transformed_sprites() {
+        let sprite = crate::images::tests::make_sprite(1, 2, &[vec![0, 1]], None, &[]);
+        let mut o = Object::Opaque(Opaque {
+            kind: 5,
+            bbox: Bbox::new(0, 0, 2048, 1024),
+            data: sprite,
+        });
+        linear(&mut o, &Linear::rotation(Point::new(1024, 512), 90.0));
+        let font = wimp::font::Font::spleen();
+        let typeface = crate::render::Typeface {
+            fonts: &crate::fonts::Fonts::none(),
+            system: font.base(),
+            pictures: &Default::default(),
+        };
+        rebox(&mut o, &typeface, None);
+        let Object::Opaque(o) = o else {
+            unreachable!("still opaque")
+        };
+        assert_eq!((o.kind, o.bbox), (13, Bbox::new(512, -512, 1536, 1536)));
     }
 
     #[test]

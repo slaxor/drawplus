@@ -6,7 +6,7 @@ use wimp::keymap::{Keymap, KeymapError};
 use wimp::menus::{MenuSet, MenusError};
 
 use crate::fonts::Fonts;
-use crate::render::Typeface;
+use crate::render::{Pictures, Typeface};
 
 /// Bundled keys source, overridable by the user.
 pub const DEFAULT_KEYS: &str = include_str!("../assets/keys");
@@ -19,6 +19,8 @@ pub struct Config {
     pub keys: Keymap,
     pub menus: MenuSet,
     pub fonts: Fonts,
+    /// Decoded sprites and JPEGs, shared by all windows.
+    pub pictures: Pictures,
 }
 
 /// A configuration source that failed to parse.
@@ -53,6 +55,7 @@ impl Config {
             keys: Keymap::parse(keys).map_err(ConfigError::Keys)?,
             menus: MenuSet::parse(menus, &[]).map_err(ConfigError::Menus)?,
             fonts,
+            pictures: Pictures::default(),
         })
     }
 
@@ -61,6 +64,7 @@ impl Config {
         Typeface {
             fonts: &self.fonts,
             system: self.font.base(),
+            pictures: &self.pictures,
         }
     }
 }

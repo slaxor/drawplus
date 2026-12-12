@@ -1,24 +1,82 @@
 //! Rendering a drawing into an anti-aliased pixmap with tiny-skia.
 //! Geometry stays in draw units; one transform maps it to device pixels.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, Path as SkPath, PathBuilder, PixmapMut, Stroke,
-    StrokeDash, Transform as SkTransform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path as SkPath, PathBuilder, Pixmap,
+    PixmapMut, PixmapPaint, Stroke, StrokeDash, Transform as SkTransform,
 };
 use wimp::font::Face;
 
-use crate::drawfile::{Cap, Colour, Drawing, Element, FontTable, Join, Object, Path, Point};
+use crate::drawfile::{
+    Cap, Colour, Drawing, Element, FontTable, Join, Object, Opaque, Path, Point, Transform,
+};
 use crate::fonts::Fonts;
 use crate::text;
+use crate::{images, textarea};
 
-/// Object types shown as a frame because they are not drawn yet:
-/// sprite, text area, transformed sprite, JPEG.
-const FRAMED_KINDS: [u32; 4] = [5, 9, 13, 16];
+/// Picture object types shown as a frame when they cannot be decoded:
+/// sprite, transformed sprite, JPEG.
+const FRAMED_KINDS: [u32; 3] = [5, 13, 16];
 
 /// Everything needed to draw text.
 pub struct Typeface<'a> {
     pub fonts: &'a Fonts,
     pub system: &'a Face,
+    pub pictures: &'a Pictures,
+}
+
+/// A decoded sprite or JPEG, ready to draw.
+pub struct Picture {
+    pixmap: Pixmap,
+    /// Draw units per pixel.
+    pixel: (f64, f64),
+}
+
+/// Decoded pictures by their object data, so redraws do not decode
+/// again.
+#[derive(Default)]
+pub struct Pictures(RefCell<HashMap<u64, Option<Rc<Picture>>>>);
+
+impl Pictures {
+    /// The picture of a sprite (5), transformed sprite (13) or JPEG (16)
+    /// object, if it can be decoded.
+    pub fn get(&self, kind: u32, data: &[u8]) -> Option<Rc<Picture>> {
+        let mut hasher = DefaultHasher::new();
+        (kind, data).hash(&mut hasher);
+        self.0
+            .borrow_mut()
+            .entry(hasher.finish())
+            .or_insert_with(|| decode(kind, data).map(Rc::new))
+            .clone()
+    }
+}
+
+fn decode(kind: u32, data: &[u8]) -> Option<Picture> {
+    let image = match kind {
+        5 => images::sprite(data)?,
+        13 => images::sprite(data.get(images::TRANSFORMED_SPRITE.picture..)?)?,
+        16 => images::jpeg(data)?,
+        _ => return None,
+    };
+    let premultiplied = image
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let a = u16::from(p[3]);
+            let m = |c: u8| (u16::from(c) * a / 255) as u8;
+            [m(p[0]), m(p[1]), m(p[2]), p[3]]
+        })
+        .collect();
+    let size = tiny_skia::IntSize::from_wh(image.width, image.height)?;
+    Some(Picture {
+        pixmap: Pixmap::from_vec(premultiplied, size)?,
+        pixel: image.pixel,
+    })
 }
 
 /// Draws all objects of `drawing` with `to_device` mapping draw units to
@@ -58,6 +116,27 @@ impl Renderer<'_, '_> {
             }
             Object::Group(g) => g.objects.iter().for_each(|o| self.object(o)),
             Object::Tagged(t) => self.object(&t.object),
+            Object::Opaque(o) if o.kind == 9 => {
+                let laid = textarea::layout(&o.data, self.typeface);
+                for t in &laid.lines {
+                    let shape = text::shape(
+                        t,
+                        self.typeface.fonts,
+                        Some(&laid.table),
+                        self.typeface.system,
+                    );
+                    if let (Some(path), Some(paint)) = (shape.path, paint(t.colour)) {
+                        self.pixmap.fill_path(
+                            &path,
+                            &paint,
+                            FillRule::Winding,
+                            self.to_device,
+                            None,
+                        );
+                    }
+                }
+            }
+            Object::Opaque(o) if self.picture(o) => {}
             Object::Opaque(o) if FRAMED_KINDS.contains(&o.kind) => {
                 let b = o.bbox;
                 let frame = outline(&[
@@ -75,6 +154,53 @@ impl Renderer<'_, '_> {
             }
             Object::FontTable(_) | Object::Opaque(_) => {}
         }
+    }
+
+    /// Draws a sprite, transformed sprite or JPEG; false if it is none or
+    /// cannot be decoded.
+    fn picture(&mut self, o: &Opaque) -> bool {
+        let Some(picture) = self.typeface.pictures.get(o.kind, &o.data) else {
+            return false;
+        };
+        let (w, h) = (
+            picture.pixmap.width() as f32,
+            picture.pixmap.height() as f32,
+        );
+        let place = match images::layout(o.kind) {
+            None => {
+                let b = o.bbox;
+                let (bw, bh) = ((b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32);
+                SkTransform::from_row(bw / w, 0.0, 0.0, -bh / h, b.x0 as f32, b.y1 as f32)
+            }
+            Some(layout) => {
+                let Some(Transform([a, b, c, d, e, f])) = images::matrix(&o.data, layout.matrix)
+                else {
+                    return false;
+                };
+                let k = |v: i32| v as f32 / 65536.0;
+                let (px, py) = (picture.pixel.0 as f32, picture.pixel.1 as f32);
+                SkTransform::from_row(k(a), k(b), k(c), k(d), e as f32, f as f32)
+                    .pre_concat(SkTransform::from_row(px, 0.0, 0.0, -py, 0.0, h * py))
+            }
+        };
+        let quality = if o.kind == 16 {
+            FilterQuality::Bilinear
+        } else {
+            FilterQuality::Nearest
+        };
+        let paint = PixmapPaint {
+            quality,
+            ..PixmapPaint::default()
+        };
+        self.pixmap.draw_pixmap(
+            0,
+            0,
+            picture.pixmap.as_ref(),
+            &paint,
+            self.to_device.pre_concat(place),
+            None,
+        );
+        true
     }
 
     fn path(&mut self, p: &Path) {
@@ -280,6 +406,7 @@ mod tests {
         let typeface = Typeface {
             fonts: &Fonts::none(),
             system: font.base(),
+            pictures: &Default::default(),
         };
         let flip = SkTransform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, 10.0);
         render(&drawing, &typeface, &mut pixmap.as_mut(), flip);

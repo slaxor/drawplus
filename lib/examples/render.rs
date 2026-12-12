@@ -26,6 +26,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let typeface = Typeface {
         fonts: &Fonts::system(),
         system: system.base(),
+        pictures: &Default::default(),
     };
     render::render(&drawing, &typeface, &mut pixmap.as_mut(), to_device);
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
