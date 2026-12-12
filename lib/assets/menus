@@ -224,6 +224,14 @@
 	"4:1"		ZOOM "4:1"
 	"8:1"		ZOOM "8:1"
 
+.Draw.LibraryObject "Library"
+	"Place"		LIBPLACE
+	"Rename..."		LIBRENAME
+	"Delete"		LIBDELETE
+	-
+	"Add selection..."		LIBADD
+	"Show library"		LIBPANE
+
 .Grid "Grid"
 	"Show"		GRIDSHOW
 	"Lock"		GRIDLOCK

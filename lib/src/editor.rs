@@ -6,6 +6,7 @@ mod commands;
 mod files;
 mod grid;
 mod help;
+mod libpane;
 mod library;
 mod pathedit;
 mod prompt;
@@ -57,6 +58,8 @@ pub enum Action {
     Open(PathBuf),
     /// Open a window on a new, empty drawing.
     NewFile,
+    /// Redraw every window: what they share changed, e.g. the library.
+    RedrawAll,
 }
 
 impl Action {
@@ -103,6 +106,13 @@ pub struct Editor {
     shift: bool,
     /// The pointer, in window pixels, while it is over the window.
     pointer: Option<(i32, i32)>,
+    /// The library pane is shown.
+    library_pane: bool,
+    /// The first library object the pane shows.
+    pane_top: usize,
+    /// The library object a menu was opened over.
+    menu_target: Option<String>,
+    thumbs: libpane::Thumbs,
 }
 
 impl Editor {
@@ -129,13 +139,18 @@ impl Editor {
             view.top = view.top.min(b.y1 + crate::view::mm(10));
         }
         let layers = Layers::from_drawing(&doc.drawing);
+        let settings = config.settings.borrow().clone();
         Editor {
             picker: None,
             carrying: None,
-            units: Unit::default(),
-            rulers: true,
+            units: settings.units,
+            rulers: settings.rulers,
             shift: false,
             pointer: None,
+            library_pane: settings.library,
+            pane_top: 0,
+            menu_target: None,
+            thumbs: libpane::Thumbs::default(),
             layers,
             doc,
             config,
@@ -220,7 +235,10 @@ impl Editor {
                 self.pointer = Some((x, y));
                 self.motion(x, y)
             }
-            Input::Wheel(lines) => self.scroll_px(0, -lines * scroll::WHEEL_PX),
+            Input::Wheel(lines) => match self.pointer {
+                Some((x, y)) if self.pane_rect().contains(x, y) => self.pane_scroll(-lines),
+                _ => self.scroll_px(0, -lines * scroll::WHEEL_PX),
+            },
             Input::Key(stroke) => {
                 self.message = None;
                 self.key(stroke)
@@ -237,7 +255,13 @@ impl Editor {
             self.prompt = None;
         }
         if button == Button::Menu {
+            if let Some(action) = self.pane_menu(x, y) {
+                return action;
+            }
             return self.with_menus(|popups, ctx| popups.open(WINDOW_MENU, x, y, ctx));
+        }
+        if self.pane_rect().contains(x, y) {
+            return self.pane_press(x, y);
         }
         if self.toolbox_rect().contains(x, y) {
             return self.toolbox_press(x, y);
@@ -418,7 +442,13 @@ impl Editor {
         let i = self.inner();
         let t = self.toolbox_rect();
         let (left, top) = self.ruler_sizes();
-        Rect::new(t.right() + left, i.y + top, i.w - t.w - left, t.h - top)
+        let right = self.pane_rect().x;
+        Rect::new(
+            t.right() + left,
+            i.y + top,
+            right - t.right() - left,
+            t.h - top,
+        )
     }
 
     /// The draw point under window pixel `x, y`.
@@ -448,6 +478,7 @@ impl Editor {
         self.draw_overlays(canvas);
         self.draw_toolbox(canvas);
         self.draw_rulers(canvas);
+        self.draw_pane(canvas);
         self.draw_status(canvas);
         let (vertical, horizontal) = self.extents();
         let title = self.title();

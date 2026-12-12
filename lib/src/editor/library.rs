@@ -67,10 +67,17 @@ impl Editor {
     }
 
     /// The carried object as placed now, added to `d` for showing.
+    /// Only while the pointer is over the drawing area.
     pub(super) fn show_carried(&self, d: &mut Drawing) {
         let Some(carry) = &self.carrying else {
             return;
         };
+        if !self
+            .pointer
+            .is_some_and(|(x, y)| self.drawing_rect().contains(x, y))
+        {
+            return;
+        }
         let library = self.config.library.borrow();
         if let Some(object) = instance(&library, carry, d, self.snap_step()) {
             d.objects.push(object);
@@ -125,13 +132,23 @@ impl Editor {
         self.library_saved(format!("Deleted {name} from the library"))
     }
 
-    /// Writes the changed library to its file, then says `done`.
+    /// Writes the changed library to its file, says `done`, and has
+    /// every window show the change.
     pub(super) fn library_saved(&mut self, done: String) -> Action {
         let saved = self.config.library.borrow().save();
         match saved {
             Ok(()) => self.say(done),
             Err(e) => self.say(format!("{done}, but the library was not saved: {e}")),
-        }
+        };
+        Action::RedrawAll
+    }
+
+    /// The library object a command names, else the one the menu was
+    /// opened over.
+    pub(super) fn library_name(&self, call: &wimp::command::Call) -> Option<String> {
+        call.str()
+            .map(String::from)
+            .or_else(|| self.menu_target.clone())
     }
 
     /// The Library menu: the objects, then what can be done.
@@ -152,6 +169,7 @@ impl Editor {
             last.separator_after = true;
         }
         let actions = [
+            ("Show library", "LIBPANE"),
             ("Add selection...", "LIBADD"),
             ("Load library...", "LIBLOAD"),
             ("Save library as...", "LIBSAVE"),

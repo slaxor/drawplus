@@ -8,6 +8,7 @@ use drawplus::config::{self, Config};
 use drawplus::editor::{Action, Editor};
 use drawplus::fonts::Fonts;
 use drawplus::library::Library;
+use drawplus::settings::Settings;
 use wimp::frontend::{
     self, Click, ResizeDrag, Surface, Sway, map_button, map_key, wheel_lines, window_below,
 };
@@ -23,6 +24,7 @@ const APP: &str = "drawplus";
 const WINDOW_SIZE: (u32, u32) = (800, 600);
 /// The library in the config directory, with DrawLib's filetype.
 const LIBRARY_FILE: &str = "library,810";
+const SETTINGS_FILE: &str = "settings";
 
 /// One open window and the editor it shows.
 struct Win {
@@ -93,7 +95,32 @@ fn load_config() -> Result<Config, Box<dyn Error>> {
     let menus = frontend::read_config(APP, "menus", config::DEFAULT_MENUS)?;
     let config = Config::from_sources(&keys, &menus, Fonts::system())?;
     config.library.replace(load_library());
+    config.settings.replace(load_settings());
     Ok(config)
+}
+
+/// The settings in the config directory; lines that make no sense are
+/// reported and skipped.
+fn load_settings() -> Settings {
+    let Some(path) = frontend::config_dir(APP).map(|d| d.join(SETTINGS_FILE)) else {
+        return Settings::default();
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            eprintln!("{APP}: {}: {e}", path.display());
+            return Settings::default();
+        }
+    };
+    let (settings, problems) = Settings::parse(&text);
+    for problem in problems {
+        eprintln!("{APP}: {}: {problem}", path.display());
+    }
+    Settings {
+        path: Some(path),
+        ..settings
+    }
 }
 
 /// The library kept in the config directory. One that cannot be read is
@@ -206,6 +233,10 @@ impl App {
             Action::None => Ok(()),
             Action::Redraw => {
                 window.request_redraw();
+                Ok(())
+            }
+            Action::RedrawAll => {
+                self.wins.iter().for_each(|w| w.window.request_redraw());
                 Ok(())
             }
             Action::Close => {

@@ -14,6 +14,7 @@ pub mod layers;
 pub mod library;
 pub mod points;
 pub mod render;
+pub mod settings;
 pub mod style;
 pub mod text;
 pub mod textarea;

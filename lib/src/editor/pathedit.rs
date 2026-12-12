@@ -271,7 +271,7 @@ mod tests {
     fn clicking_elsewhere_or_escape_ends_editing() {
         let mut ed = with_triangle();
         double_click(&mut ed, 200, 250);
-        press(&mut ed, 500, 400, Button::Select);
+        press(&mut ed, 450, 400, Button::Select);
         assert!(ed.editing.is_none());
         double_click(&mut ed, 200, 250);
         run_str(&mut ed, "ESCAPE");

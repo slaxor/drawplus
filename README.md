@@ -50,14 +50,20 @@ dragged with its length and angle) use millimetres unless Menu → Grid →
 Units says otherwise. Shift keeps lines, moves and dragged points at
 multiples of 45 degrees and makes rectangles and ellipses square.
 
-The object library works as in DrawPlus and Vector: Menu → Library → Add
-selection stores the selection under a name, choosing a name picks up a
-copy to place, Select places it, Adjust places it and keeps another in
-hand. The library is kept in `~/.config/drawplus/library,810` (DrawLib,
-filetype &810, the format DrawPlus and Vector use), saved after every
-change; Load library uses an old DrawPlus or Vector library instead. With
-the grid locked a placed object moves by whole grid steps, so what was on
-the grid when it was stored lands on the grid again.
+The object library works as in DrawPlus and Vector, with a pane at the
+right of the window showing every library object as a picture. Select on
+one picks it up, Select in the drawing places a copy and puts it down,
+Adjust places a copy and keeps it in hand; Select on the picture again or
+Escape puts it down. Menu on a picture renames or deletes it. Menu →
+Library → Add selection stores the selection under a name. The library
+is kept in `~/.config/drawplus/library,810` (DrawLib, filetype &810, the
+format DrawPlus and Vector use), saved after every change; Load library
+uses an old DrawPlus or Vector library instead. With the grid locked a
+placed object moves by whole grid steps, so what was on the grid when it
+was stored lands on the grid again.
+
+Units, rulers and the library pane are remembered in
+`~/.config/drawplus/settings`.
 
 ## Build & test
 

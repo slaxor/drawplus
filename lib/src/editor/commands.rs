@@ -153,8 +153,8 @@ pub static COMMANDS: &[Command] = &[
     cmd(
         "LIBPLACE",
         "Pick up a library object to place copies of it",
-        |ed, call| match call.str() {
-            Some(name) => ed.carry(name),
+        |ed, call| match ed.library_name(call) {
+            Some(name) => ed.carry(&name),
             None => ed.say("LIBPLACE needs a library object's name"),
         },
     ),
@@ -166,19 +166,16 @@ pub static COMMANDS: &[Command] = &[
     cmd(
         "LIBRENAME",
         "Rename a library object",
-        |ed, call| match call.str() {
-            Some(name) => {
-                let name = name.to_owned();
-                ed.ask(Ask::LibraryRename(name.clone()), &name)
-            }
+        |ed, call| match ed.library_name(call) {
+            Some(name) => ed.ask(Ask::LibraryRename(name.clone()), &name),
             None => ed.say("LIBRENAME needs a library object's name"),
         },
     ),
     cmd(
         "LIBDELETE",
         "Delete a library object",
-        |ed, call| match call.str() {
-            Some(name) => ed.library_delete(name),
+        |ed, call| match ed.library_name(call) {
+            Some(name) => ed.library_delete(&name),
             None => ed.say("LIBDELETE needs a library object's name"),
         },
     ),
@@ -347,8 +344,15 @@ pub static COMMANDS: &[Command] = &[
     ),
     cmd("RULERS", "Toggle the rulers", |ed, _| {
         ed.rulers = !ed.rulers;
+        let rulers = ed.rulers;
         ed.clamp_view();
-        Action::Redraw
+        ed.remember(|s| s.rulers = rulers)
+    }),
+    cmd("LIBPANE", "Toggle the library pane", |ed, _| {
+        ed.library_pane = !ed.library_pane;
+        let shown = ed.library_pane;
+        ed.clamp_view();
+        ed.remember(|s| s.library = shown)
     }),
     cmd(
         "UNITS",
@@ -556,6 +560,7 @@ impl MenuHost for Editor {
             "GRIDSPACING" => call.str().is_some_and(|t| t == self.grid_spacing_text()),
             "GRIDDIV" => call.int() == Some(i64::from(self.options.grid_divisions)),
             "RULERS" => self.rulers,
+            "LIBPANE" => self.library_pane,
             "UNITS" => call.str().and_then(Unit::parse) == Some(self.units),
             "PAPER" => call.str().and_then(paper_size) == Some(self.options.paper),
             "LANDSCAPE" => self.options.landscape,

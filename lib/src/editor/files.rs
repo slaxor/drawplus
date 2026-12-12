@@ -85,7 +85,9 @@ impl Editor {
                     let count = loaded.names().len();
                     self.carrying = None;
                     self.config.library.replace(loaded);
-                    self.say(format!("Library {}: {count} objects", path.display()))
+                    self.pane_top = 0;
+                    self.say(format!("Library {}: {count} objects", path.display()));
+                    Action::RedrawAll
                 }
                 Err(e) => self.say(format!("{}: {e}", path.display())),
             },

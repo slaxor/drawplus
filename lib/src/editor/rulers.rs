@@ -7,6 +7,7 @@ use wimp::palette::{BLACK, GREY1, GREY4, RED};
 use super::tools::{Drag, Pending};
 use super::{Action, Editor};
 use crate::drawfile::{Bbox, Point};
+use crate::settings::Settings;
 use crate::units::Unit;
 
 /// Labels at least this far apart, in logical pixels.
@@ -31,9 +32,22 @@ impl Editor {
         match Unit::parse(name) {
             Some(unit) => {
                 self.units = unit;
-                Action::Redraw
+                self.remember(|s| s.units = unit)
             }
             None => self.say("UNITS needs \"mm\", \"cm\", \"in\" or \"pt\""),
+        }
+    }
+
+    /// Changes the settings new windows start with and saves them.
+    pub(super) fn remember(&mut self, change: impl FnOnce(&mut Settings)) -> Action {
+        let saved = {
+            let mut settings = self.config.settings.borrow_mut();
+            change(&mut settings);
+            settings.save()
+        };
+        match saved {
+            Ok(()) => Action::Redraw,
+            Err(e) => self.say(format!("Settings not saved: {e}")),
         }
     }
 
@@ -213,6 +227,22 @@ fn nice(v: f64) -> f64 {
 mod tests {
     use super::super::{Input, run_str, test_editor};
     use super::*;
+
+    #[test]
+    fn units_and_rulers_are_kept_for_next_time() {
+        let path = std::env::temp_dir().join(format!("drawplus-settings-{}", std::process::id()));
+        let mut ed = test_editor();
+        ed.config.settings.borrow_mut().path = Some(path.clone());
+        run_str(&mut ed, "UNITS \"in\"");
+        run_str(&mut ed, "RULERS");
+        let text = std::fs::read_to_string(&path).expect("settings written");
+        std::fs::remove_file(&path).expect("cleanup");
+        let (kept, problems) = Settings::parse(&text);
+        assert_eq!(
+            (kept.units, kept.rulers, problems.len()),
+            (Unit::In, false, 0)
+        );
+    }
 
     #[test]
     fn nice_steps() {

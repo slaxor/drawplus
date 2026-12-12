@@ -1,5 +1,5 @@
 //! Everything windows share: the toolkit font, key bindings, menus,
-//! outline fonts and the object library.
+//! outline fonts, the object library and the settings.
 
 use std::cell::RefCell;
 
@@ -10,6 +10,7 @@ use wimp::menus::{MenuSet, MenusError};
 use crate::fonts::Fonts;
 use crate::library::Library;
 use crate::render::{Pictures, Typeface};
+use crate::settings::Settings;
 
 /// Bundled keys source, overridable by the user.
 pub const DEFAULT_KEYS: &str = include_str!("../assets/keys");
@@ -26,6 +27,8 @@ pub struct Config {
     pub pictures: Pictures,
     /// Named objects to place into any drawing.
     pub library: RefCell<Library>,
+    /// What new windows start with, kept between runs.
+    pub settings: RefCell<Settings>,
 }
 
 /// A configuration source that failed to parse.
@@ -62,6 +65,7 @@ impl Config {
             fonts,
             pictures: Pictures::default(),
             library: RefCell::default(),
+            settings: RefCell::default(),
         })
     }
 
