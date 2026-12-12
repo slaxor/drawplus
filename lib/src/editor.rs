@@ -3,6 +3,7 @@
 //! and draws itself into a [`Canvas`].
 
 mod commands;
+mod files;
 mod help;
 mod pathedit;
 mod prompt;
@@ -16,6 +17,7 @@ use std::rc::Rc;
 
 use tiny_skia::{Color, Pixmap};
 use wimp::canvas::{Canvas, Rect};
+use wimp::filepicker::FilePicker;
 use wimp::furniture::{self, Furniture, Layout, Part};
 use wimp::input::{Button, Input};
 use wimp::keymap::Stroke;
@@ -87,6 +89,8 @@ pub struct Editor {
     options: Options,
     /// Layer names, visibility and the current layer.
     layers: Layers,
+    /// The file picker of Open and Save, while it is shown.
+    picker: Option<FilePicker>,
 }
 
 impl Editor {
@@ -114,6 +118,7 @@ impl Editor {
         }
         let layers = Layers::from_drawing(&doc.drawing);
         Editor {
+            picker: None,
             layers,
             doc,
             config,
@@ -159,6 +164,11 @@ impl Editor {
 
     /// Handles one input event.
     pub fn handle(&mut self, input: Input) -> Action {
+        if !matches!(input, Input::Resize { .. } | Input::Focus(_))
+            && let Some(action) = self.picker_input(input)
+        {
+            return action;
+        }
         match input {
             Input::Resize { w, h } => {
                 self.layout = Layout { w, h };
@@ -430,6 +440,7 @@ impl Editor {
             },
         );
         self.popups.draw(canvas, &config.font);
+        self.draw_picker(canvas);
     }
 
     fn draw_drawing(&self, canvas: &mut Canvas) {
@@ -498,8 +509,8 @@ impl Editor {
         let font = &config.font;
         let (x, y) = (r.x + 4, r.y + 3);
         if let Some(p) = &self.prompt {
-            let end = font.draw_str(canvas, x, y, &p.label(), BLACK);
-            let caret = font.draw_str(canvas, end, y, &p.text, BLACK);
+            let text_x = x + font.draw_str(canvas, x, y, &p.label(), BLACK);
+            let caret = text_x + font.draw_str(canvas, text_x, y, &p.text, BLACK);
             canvas.fill(Rect::new(caret, y, 2, font.height), RED);
             return;
         }

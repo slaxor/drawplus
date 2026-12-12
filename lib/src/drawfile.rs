@@ -8,6 +8,9 @@
 
 use std::fmt;
 
+/// The RISC OS filetype of Draw files, DrawFile.
+pub const FILETYPE: u16 = 0xAFF;
+
 /// Draw units per inch.
 pub const UNITS_PER_INCH: i32 = 46080;
 

@@ -33,18 +33,17 @@ const fn cmd(name: &'static str, help: &'static str, run: Handler) -> Command {
 /// Every command drawplus knows.
 pub static COMMANDS: &[Command] = &[
     cmd("SAVE", "Save under a name you can change", |ed, _| {
-        let path = ed.path_text();
-        ed.ask(Ask::SaveAs, &path)
+        ed.pick_save()
     }),
     cmd("QUICKSAVE", "Save under the current name", |ed, _| {
         if ed.doc.path.is_some() {
             ed.save()
         } else {
-            ed.ask(Ask::SaveAs, "")
+            ed.pick_save()
         }
     }),
     cmd("OPEN", "Open a Draw file in a new window", |ed, _| {
-        ed.ask(Ask::Open, "")
+        ed.pick_open()
     }),
     cmd("NEWFILE", "Open a window on a new drawing", |_, _| {
         Action::NewFile
