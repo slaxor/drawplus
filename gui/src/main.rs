@@ -254,7 +254,7 @@ impl App {
 
     fn open(&mut self, event_loop: &ActiveEventLoop, mut editor: Editor) {
         let title = editor.title();
-        match frontend::create_window(event_loop, &title, WINDOW_SIZE) {
+        match frontend::create_window(event_loop, APP, &title, WINDOW_SIZE) {
             Ok((window, surface)) => {
                 let scale = frontend::integer_scale(window.scale_factor());
                 let size = window.inner_size();
