@@ -1044,9 +1044,12 @@ mod tests {
             })],
             ..Drawing::default()
         };
-        let words: Vec<u32> = write(&drawing)
-            .chunks(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        let bytes = write(&drawing);
+        let words: Vec<u32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&w| u32::from_le_bytes(w))
             .collect();
         let path = &words[10..];
         let want = [

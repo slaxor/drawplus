@@ -181,16 +181,20 @@ pub fn jpeg(data: &[u8]) -> Option<Image> {
     let info = decoder.info()?;
     let rgba = match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => pixels
-            .chunks_exact(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
             .collect(),
         jpeg_decoder::PixelFormat::L8 => pixels.iter().flat_map(|&l| [l, l, l, 255]).collect(),
         jpeg_decoder::PixelFormat::CMYK32 => pixels
-            .chunks_exact(4)
-            .flat_map(|p| {
-                let k = 255 - u16::from(p[3]);
-                let ink = |c: u8| ((255 - u16::from(c)) * k / 255) as u8;
-                [ink(p[0]), ink(p[1]), ink(p[2]), 255]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[c, m, y, k]| {
+                let white = 255 - u16::from(k);
+                let ink = |v: u8| ((255 - u16::from(v)) * white / 255) as u8;
+                [ink(c), ink(m), ink(y), 255]
             })
             .collect(),
         jpeg_decoder::PixelFormat::L16 => return None,
@@ -439,11 +443,7 @@ pub(crate) mod tests {
         ];
         for (i, (data, want)) in cases.into_iter().enumerate() {
             let img = sprite(&data).expect("sprite decodes");
-            let got: Vec<[u8; 4]> = img
-                .rgba
-                .chunks_exact(4)
-                .map(|p| [p[0], p[1], p[2], p[3]])
-                .collect();
+            let got = img.rgba.as_chunks::<4>().0.to_vec();
             assert_eq!(got, want, "case {i}");
             assert_eq!(img.pixel, (512.0, 512.0));
         }

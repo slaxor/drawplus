@@ -65,11 +65,12 @@ fn decode(kind: u32, data: &[u8]) -> Option<Picture> {
     };
     let premultiplied = image
         .rgba
-        .chunks_exact(4)
-        .flat_map(|p| {
-            let a = u16::from(p[3]);
-            let m = |c: u8| (u16::from(c) * a / 255) as u8;
-            [m(p[0]), m(p[1]), m(p[2]), p[3]]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, a]| {
+            let m = |c: u8| (u16::from(c) * u16::from(a) / 255) as u8;
+            [m(r), m(g), m(b), a]
         })
         .collect();
     let size = tiny_skia::IntSize::from_wh(image.width, image.height)?;
@@ -371,8 +372,8 @@ fn arrowhead(from: Point, tip: Point, (half, length): (f32, f32)) -> Option<SkPa
 /// Converts premultiplied RGBA pixels on an opaque background to
 /// `0x00RRGGBB`.
 pub fn to_rgb(rgba: &[u8], out: &mut [u32]) {
-    for (px, o) in rgba.chunks_exact(4).zip(out) {
-        *o = u32::from(px[0]) << 16 | u32::from(px[1]) << 8 | u32::from(px[2]);
+    for (&[r, g, b, _], o) in rgba.as_chunks::<4>().0.iter().zip(out) {
+        *o = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
     }
 }
 

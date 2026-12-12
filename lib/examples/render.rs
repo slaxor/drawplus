@@ -30,8 +30,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     render::render(&drawing, &typeface, &mut pixmap.as_mut(), to_device, 0);
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for px in pixmap.data().chunks_exact(4) {
-        ppm.extend_from_slice(&px[..3]);
+    for [r, g, b, _] in pixmap.data().as_chunks::<4>().0 {
+        ppm.extend_from_slice(&[*r, *g, *b]);
     }
     std::fs::write(output, ppm)?;
     Ok(())
