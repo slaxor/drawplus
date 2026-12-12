@@ -9,6 +9,7 @@
 	"Enter"		> .Enter
 	"Select"		> .Select
 	"Transform"		> .Transform
+	"Path"		> .Path
 	"Zoom"		> .Zoom
 	"Grid"		> .Grid
 	-
@@ -203,6 +204,14 @@
 	-
 	"Magnify 2"		MAGNIFY 200
 	"Magnify 1/2"		MAGNIFY 50
+
+.Path "Path"
+	"Edit points"		EDITPATH
+	-
+	"Add point"		ADDPOINT
+	"Delete point"		DELETE
+	"Make line"		TOLINE
+	"Make curve"		TOCURVE
 
 .Zoom "Zoom"
 	"1:4"		ZOOM "1:4"

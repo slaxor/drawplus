@@ -12,7 +12,8 @@ Mouse: Select (left), Menu (middle), Adjust (right), as on RISC OS.
   Select tool: click selects, drag moves, Adjust adds or removes objects,
   dragging empty space selects what lies inside. The handle at the bottom
   right scales, the one at the top right rotates (in 15 degree steps while
-  the grid is locked).
+  the grid is locked). Double-click a path to edit its points: drag them,
+  Adjust on a segment adds one, Delete removes the chosen one.
   Lines and curves: Select adds points; Adjust, Return or a double click
   ends; Escape abandons. Rectangles and ellipses: click two corners.
   Text: click, type, Return.

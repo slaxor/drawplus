@@ -11,6 +11,7 @@ use super::tools::Tool;
 use super::{Action, Editor};
 use crate::drawfile::{Bbox, Cap, Colour, Group, Join, Object, Point};
 use crate::edit::{self, Linear, Scale};
+use crate::points::{self, PointRef};
 use crate::style::{self, Change, POINT};
 use crate::view::mm;
 
@@ -70,7 +71,62 @@ pub static COMMANDS: &[Command] = &[
         Action::Redraw
     }),
     cmd("COPY", "Copy the selection, a little offset", copy),
-    cmd("DELETE", "Delete the selection", delete),
+    cmd(
+        "DELETE",
+        "Delete the selection, or the chosen point of a path",
+        delete,
+    ),
+    cmd(
+        "EDITPATH",
+        "Edit the points of the selected path",
+        |ed, _| match (ed.editing, ed.selection.as_slice()) {
+            (Some(_), _) => {
+                ed.editing = None;
+                Action::Redraw
+            }
+            (None, &[i]) => ed.edit_path(i),
+            (None, _) => ed.say("Select one path to edit its points"),
+        },
+    ),
+    cmd(
+        "ADDPOINT",
+        "Add a point halfway along the segment before the chosen one",
+        |ed, _| {
+            let element = ed.chosen_element();
+            ed.change_path(|p| {
+                let e = element.filter(|&e| e > 0 && points::start_of(p, e).is_some())?;
+                points::split(p, e, 0.5)
+                    .then(|| PointRef::anchor(p, e))
+                    .flatten()
+            })
+        },
+    ),
+    cmd(
+        "TOLINE",
+        "Make the segment before the chosen point straight",
+        |ed, _| {
+            let element = ed.chosen_element();
+            ed.change_path(|p| {
+                let e = element?;
+                points::to_line(p, e)
+                    .then(|| PointRef::anchor(p, e))
+                    .flatten()
+            })
+        },
+    ),
+    cmd(
+        "TOCURVE",
+        "Make the segment before the chosen point a curve",
+        |ed, _| {
+            let element = ed.chosen_element();
+            ed.change_path(|p| {
+                let e = element?;
+                points::to_curve(p, e)
+                    .then(|| PointRef::anchor(p, e))
+                    .flatten()
+            })
+        },
+    ),
     cmd("GROUP", "Group the selected objects", group),
     cmd("UNGROUP", "Split the selected groups", ungroup),
     cmd("TOFRONT", "Bring the selection to the front", |ed, _| {
@@ -83,7 +139,7 @@ pub static COMMANDS: &[Command] = &[
         "ESCAPE",
         "Abandon what is being entered, or clear the selection",
         |ed, _| {
-            if ed.pending.take().is_none() {
+            if ed.pending.take().is_none() && ed.editing.take().is_none() {
                 ed.selection.clear();
             }
             Action::Redraw
@@ -278,6 +334,7 @@ impl Editor {
         let count = self.doc.drawing.objects.len();
         self.selection.retain(|&i| i < count);
         self.pending = None;
+        self.editing = None;
         if done {
             Action::Redraw
         } else {
@@ -316,6 +373,7 @@ impl MenuHost for Editor {
         };
         match call.name.as_str() {
             "TOOL" => call.str().and_then(Tool::by_name) == Some(self.tool),
+            "EDITPATH" => self.editing.is_some(),
             "GRIDSHOW" => self.options.grid_shown,
             "GRIDLOCK" => self.options.grid_locked,
             "PAPER" => call.str().and_then(paper_size) == Some(self.options.paper),
@@ -446,6 +504,16 @@ fn copy(ed: &mut Editor, _: &Call) -> Action {
 }
 
 fn delete(ed: &mut Editor, _: &Call) -> Action {
+    if ed.editing.is_some() {
+        let element = ed.chosen_element();
+        return ed.change_path(|p| {
+            let e = element?;
+            let kept = e.saturating_sub(1);
+            points::delete_point(p, e)
+                .then(|| PointRef::anchor(p, kept).or_else(|| PointRef::anchor(p, 0)))
+                .flatten()
+        });
+    }
     if ed.selection.is_empty() {
         return ed.say("Nothing selected");
     }

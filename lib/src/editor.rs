@@ -4,6 +4,7 @@
 
 mod commands;
 mod help;
+mod pathedit;
 mod prompt;
 mod scroll;
 mod tools;
@@ -71,6 +72,8 @@ pub struct Editor {
     view: View,
     layout: Layout,
     selection: Vec<usize>,
+    /// The path whose points are being edited.
+    editing: Option<pathedit::PathEdit>,
     tool: Tool,
     style: Style,
     drag: Option<Drag>,
@@ -112,6 +115,7 @@ impl Editor {
             view,
             layout: Layout { w: 640, h: 480 },
             selection: Vec::new(),
+            editing: None,
             tool: Tool::Select,
             style: Style::default(),
             drag: None,
@@ -279,6 +283,15 @@ impl Editor {
             self.ask(prompt::Ask::ConfirmClose, "")
         } else {
             Action::Close
+        }
+    }
+
+    /// What the mouse does now, for the status line.
+    fn hint(&self) -> &'static str {
+        if self.editing.is_some() {
+            "Points: drag them; Adjust on a segment adds one; Delete removes; Escape ends"
+        } else {
+            self.tool.hint()
         }
     }
 
@@ -480,7 +493,7 @@ impl Editor {
             .hover_help(&self.menu_context(&config))
             .or_else(|| self.drag_status())
             .or_else(|| self.message.clone())
-            .unwrap_or_else(|| self.tool.hint().into());
+            .unwrap_or_else(|| self.hint().into());
         font.draw_str(canvas, x, y, &help, BLACK);
     }
 }

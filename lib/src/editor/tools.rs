@@ -10,6 +10,7 @@ use wimp::palette::{BLACK, GREY1, GREY2, GREY4, RED, WHITE};
 use super::{Action, Editor, frame_marching};
 use crate::drawfile::{Bbox, Drawing, Object, Point};
 use crate::edit::{self, Linear, Scale};
+use crate::points::{self, PointRef};
 use crate::style;
 
 /// Width of the toolbox at the left of the work area.
@@ -207,6 +208,8 @@ pub(super) enum Drag {
         from: Point,
         to: Point,
     },
+    /// Dragging one point of the path being edited.
+    Point { r: PointRef, from: Point, to: Point },
     /// Dragging out a selection box.
     Band { from: Point, to: Point },
     /// Dragging a scroll bar's slider.
@@ -236,6 +239,7 @@ impl Editor {
     pub(super) fn set_tool(&mut self, tool: Tool) -> Action {
         self.finish_pending();
         self.tool = tool;
+        self.editing = None;
         if tool != Tool::Select {
             self.selection.clear();
         }
@@ -290,7 +294,10 @@ impl Editor {
     pub(super) fn drawing_press(&mut self, x: i32, y: i32, button: Button) -> Action {
         let p = self.point_at(x, y);
         match self.tool {
-            Tool::Select => self.select_press(x, y, button),
+            Tool::Select => match self.edit_press(x, y, button) {
+                Some(action) => action,
+                None => self.select_press(x, y, button),
+            },
             tool if tool.entering_points() => match (&mut self.pending, button) {
                 (Some(Pending::Points { points, at }), Button::Select) => {
                     points.push(p);
@@ -390,7 +397,7 @@ impl Editor {
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) -> Action {
         let (p, snapped) = (self.to_draw(x, y), self.point_at(x, y));
         match &mut self.drag {
-            Some(Drag::Move { to, .. }) => *to = snapped,
+            Some(Drag::Move { to, .. } | Drag::Point { to, .. }) => *to = snapped,
             Some(Drag::Scale { to, .. } | Drag::Rotate { to, .. } | Drag::Band { to, .. }) => {
                 *to = p;
             }
@@ -466,17 +473,31 @@ impl Editor {
                     }
                 }
             }
-            Drag::Move { .. } | Drag::Slider { .. } => return Action::None,
+            Drag::Point { r, from, to } if from != to => return self.drop_point(r, to),
+            Drag::Move { .. } | Drag::Point { .. } | Drag::Slider { .. } => return Action::None,
         }
         Action::Redraw
     }
 
-    /// A double click ends lines and curves.
-    pub(super) fn repeat(&mut self, _x: i32, _y: i32, count: u8) -> Action {
+    /// A double click ends lines and curves, and on a path with the
+    /// Select tool starts editing its points.
+    pub(super) fn repeat(&mut self, x: i32, y: i32, count: u8) -> Action {
+        let on_drawing = self.tool == Tool::Select && self.drawing_rect().contains(x, y);
         match (&mut self.pending, count) {
             (Some(Pending::Points { points, .. }), 2) => {
                 points.dedup();
                 self.finish_pending()
+            }
+            (None, 2) if on_drawing => {
+                let slop = (SLOP_PX / self.view.k()).round() as i32;
+                let objects = &self.doc.drawing.objects;
+                match edit::object_at(objects, self.to_draw(x, y), slop) {
+                    Some(i) if matches!(objects[i], Object::Path(_)) => {
+                        self.drag = None;
+                        self.edit_path(i)
+                    }
+                    _ => Action::None,
+                }
             }
             _ => Action::None,
         }
@@ -598,7 +619,7 @@ impl Editor {
     pub(super) fn drag_moves_objects(&self) -> bool {
         matches!(
             self.drag,
-            Some(Drag::Move { .. } | Drag::Scale { .. } | Drag::Rotate { .. })
+            Some(Drag::Move { .. } | Drag::Scale { .. } | Drag::Rotate { .. } | Drag::Point { .. })
         )
     }
 
@@ -622,6 +643,13 @@ impl Editor {
             Some(Drag::Rotate { centre, from, to }) => {
                 let l = Linear::rotation(centre, self.angle(centre, from, to));
                 linear_objects(d, &self.selection, &l, &self.config);
+            }
+            Some(Drag::Point { r, to, .. }) => {
+                let edited = self.editing.map(|e| e.object);
+                if let Some(Object::Path(p)) = edited.and_then(|i| d.objects.get_mut(i)) {
+                    points::move_point(p, r, to);
+                    p.bbox = edit::path_bbox(p);
+                }
             }
             _ => {}
         }
@@ -693,7 +721,9 @@ impl Editor {
     /// Selection boxes, the handles, the band and the text caret.
     pub(super) fn draw_overlays(&self, canvas: &mut Canvas) {
         let clip = self.drawing_rect();
-        if let Some(b) = self.selection_box() {
+        if self.editing.is_some() {
+            self.draw_points(canvas);
+        } else if let Some(b) = self.selection_box() {
             frame_marching(canvas, self.window_box(b), clip);
             let (scale, rotate) = (self.scale_handle(b), self.rotate_handle(b));
             if clip.contains(scale.x, scale.y) {

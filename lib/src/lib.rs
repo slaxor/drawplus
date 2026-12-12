@@ -9,6 +9,7 @@ pub mod drawfile;
 pub mod edit;
 pub mod editor;
 pub mod fonts;
+pub mod points;
 pub mod render;
 pub mod style;
 pub mod text;
