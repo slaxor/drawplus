@@ -6,7 +6,6 @@ use std::rc::Rc;
 use wimp::command::{Arg, Call};
 use wimp::popups::MenuHost;
 
-use super::library;
 use super::prompt::Ask;
 use super::tools::Tool;
 use super::{Action, Editor};
@@ -15,6 +14,7 @@ use crate::edit::{self, Linear, Scale};
 use crate::layers;
 use crate::points::{self, PointRef};
 use crate::style::{self, Change, POINT};
+use crate::units::Unit;
 use crate::view::mm;
 use wimp::menus::{Entry, MenuDef, Submenu};
 
@@ -153,7 +153,7 @@ pub static COMMANDS: &[Command] = &[
     cmd(
         "LIBPLACE",
         "Pick up a library object to place copies of it",
-        |ed, call| match library::name_arg(call) {
+        |ed, call| match call.str() {
             Some(name) => ed.carry(name),
             None => ed.say("LIBPLACE needs a library object's name"),
         },
@@ -166,7 +166,7 @@ pub static COMMANDS: &[Command] = &[
     cmd(
         "LIBRENAME",
         "Rename a library object",
-        |ed, call| match library::name_arg(call) {
+        |ed, call| match call.str() {
             Some(name) => {
                 let name = name.to_owned();
                 ed.ask(Ask::LibraryRename(name.clone()), &name)
@@ -177,7 +177,7 @@ pub static COMMANDS: &[Command] = &[
     cmd(
         "LIBDELETE",
         "Delete a library object",
-        |ed, call| match library::name_arg(call) {
+        |ed, call| match call.str() {
             Some(name) => ed.library_delete(name),
             None => ed.say("LIBDELETE needs a library object's name"),
         },
@@ -326,6 +326,35 @@ pub static COMMANDS: &[Command] = &[
         ed.options.grid_locked = !ed.options.grid_locked;
         Action::Redraw
     }),
+    cmd(
+        "GRIDSPACING",
+        "Grid spacing, e.g. \"2.54mm\" or \"0.1in\"; asks without one",
+        |ed, call| match call.str() {
+            Some(text) => ed.set_grid_spacing(text),
+            None => ed.ask_grid_spacing(),
+        },
+    ),
+    cmd(
+        "GRIDDIV",
+        "Divisions of the grid points snap to; asks without a number",
+        |ed, call| match call.int() {
+            Some(n) => ed.set_grid_divisions(n),
+            None => {
+                let current = ed.options.grid_divisions.to_string();
+                ed.ask(Ask::GridDivisions, &current)
+            }
+        },
+    ),
+    cmd("RULERS", "Toggle the rulers", |ed, _| {
+        ed.rulers = !ed.rulers;
+        ed.clamp_view();
+        Action::Redraw
+    }),
+    cmd(
+        "UNITS",
+        "Units of rulers and measurements: \"mm\", \"cm\", \"in\" or \"pt\"",
+        |ed, call| ed.set_units(call.str().unwrap_or_default()),
+    ),
     cmd(
         "PAPER",
         "Paper size, \"A0\" to \"A5\"",
@@ -524,6 +553,10 @@ impl MenuHost for Editor {
                 .is_some_and(|n| self.layers.get(n).locked),
             "GRIDSHOW" => self.options.grid_shown,
             "GRIDLOCK" => self.options.grid_locked,
+            "GRIDSPACING" => call.str().is_some_and(|t| t == self.grid_spacing_text()),
+            "GRIDDIV" => call.int() == Some(i64::from(self.options.grid_divisions)),
+            "RULERS" => self.rulers,
+            "UNITS" => call.str().and_then(Unit::parse) == Some(self.units),
             "PAPER" => call.str().and_then(paper_size) == Some(self.options.paper),
             "LANDSCAPE" => self.options.landscape,
             "ZOOM" => call.str().and_then(ratio) == Some(self.view.zoom),

@@ -17,6 +17,9 @@ Mouse: Select (left), Menu (middle), Adjust (right), as on RISC OS.
   Lines and curves: Select adds points; Adjust, Return or a double click
   ends; Escape abandons. Rectangles and ellipses: click two corners.
   Text: click, type, Return.
+  Shift keeps lines, moves and dragged points at multiples of 45 degrees
+  and makes rectangles and ellipses square.
+  Library objects: Select places a copy, Adjust places another.
 ";
 
 /// The help text for `config`.

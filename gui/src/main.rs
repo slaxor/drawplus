@@ -139,7 +139,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
-                return;
+                let action = win.editor.set_shift(self.mods.shift_key());
+                return self.apply(event_loop, i, action);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 win.pointer = position;

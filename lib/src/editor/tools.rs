@@ -2,6 +2,8 @@
 //! tool: selecting, moving and scaling objects, entering lines, curves,
 //! rectangles, ellipses and text.
 
+use std::f64::consts::FRAC_PI_4;
+
 use wimp::canvas::{Canvas, Rect};
 use wimp::input::Button;
 use wimp::keymap::{Key, Stroke};
@@ -271,12 +273,30 @@ pub(super) enum Pending {
     },
 }
 
+/// `p` moved onto the nearest line from `from` at a multiple of 45
+/// degrees, only the diagonals when `diagonal`. With a grid `step` it is
+/// a whole number of steps from `from`.
+pub(super) fn constrain(from: Point, p: Point, step: Option<f64>, diagonal: bool) -> Point {
+    let (dx, dy) = (f64::from(p.x - from.x), f64::from(p.y - from.y));
+    let on = |v: f64| step.map_or(v, |s| (v / s).round() * s).round() as i32;
+    let octant = ((dy.atan2(dx) / FRAC_PI_4).round() as i32).rem_euclid(8);
+    match octant {
+        0 | 4 if !diagonal => Point::new(from.x + on(dx), from.y),
+        2 | 6 if !diagonal => Point::new(from.x, from.y + on(dy)),
+        _ => {
+            let len = on((dx.abs() + dy.abs()) / 2.0);
+            let sign = |v: f64| if v < 0.0 { -1 } else { 1 };
+            Point::new(from.x + sign(dx) * len, from.y + sign(dy) * len)
+        }
+    }
+}
+
 /// `p` on the nearest multiple of `step`, if there is one.
-pub(super) fn snap(p: Point, step: Option<i32>) -> Point {
+pub(super) fn snap(p: Point, step: Option<f64>) -> Point {
     let Some(step) = step else {
         return p;
     };
-    let on = |v: i32| (f64::from(v) / f64::from(step)).round() as i32 * step;
+    let on = |v: i32| ((f64::from(v) / step).round() * step).round() as i32;
     Point::new(on(p.x), on(p.y))
 }
 
@@ -351,8 +371,29 @@ impl Editor {
         snap(self.to_draw(x, y), self.snap_step())
     }
 
+    /// Where a point goes for the pointer at draw point `p`: on the grid
+    /// when it is locked, and with Shift held at a multiple of 45 degrees
+    /// from the point before (rectangles and ellipses: square).
+    pub(super) fn aimed(&self, p: Point) -> Point {
+        let step = self.snap_step();
+        match self.anchor().filter(|_| self.shift) {
+            Some((from, square)) => constrain(from, p, step, square),
+            None => snap(p, step),
+        }
+    }
+
+    /// The point Shift keeps angles from, and whether only diagonals go.
+    fn anchor(&self) -> Option<(Point, bool)> {
+        match (&self.drag, &self.pending) {
+            (Some(Drag::Move { from, .. } | Drag::Point { from, .. }), _) => Some((*from, false)),
+            (None, Some(Pending::Points { points, .. })) => points.last().map(|&p| (p, false)),
+            (None, Some(Pending::Corners { from, .. })) => Some((*from, true)),
+            _ => None,
+        }
+    }
+
     /// The step points snap to; `None` while the grid is not locked.
-    pub(super) fn snap_step(&self) -> Option<i32> {
+    pub(super) fn snap_step(&self) -> Option<f64> {
         self.options.grid_locked.then(|| self.grid_snap())
     }
 
@@ -360,7 +401,7 @@ impl Editor {
         if self.carrying.is_some() {
             return self.place(button);
         }
-        let p = self.point_at(x, y);
+        let p = self.aimed(self.to_draw(x, y));
         match self.tool {
             Tool::Select => match self.edit_press(x, y, button) {
                 Some(action) => action,
@@ -464,22 +505,18 @@ impl Editor {
     }
 
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) -> Action {
-        let (p, snapped) = (self.to_draw(x, y), self.point_at(x, y));
+        let p = self.to_draw(x, y);
+        let aimed = self.aimed(p);
         if let (None, Some(carry)) = (&self.drag, &mut self.carrying) {
-            carry.at = snapped;
+            carry.at = aimed;
             return Action::Redraw;
         }
         match &mut self.drag {
-            Some(Drag::Move { to, .. } | Drag::Point { to, .. }) => *to = snapped,
+            Some(Drag::Move { to, .. } | Drag::Point { to, .. }) => *to = aimed,
             Some(Drag::Scale { to, .. } | Drag::Rotate { to, .. } | Drag::Band { to, .. }) => {
                 *to = p;
             }
-            Some(Drag::Slider { .. }) | None => match self.pending {
-                Some(Pending::Points { .. } | Pending::Corners { .. }) => {
-                    self.set_pending_point(snapped);
-                }
-                _ => return Action::None,
-            },
+            Some(Drag::Slider { .. }) | None => self.set_pending_point(aimed),
         }
         Action::Redraw
     }
@@ -1095,6 +1132,37 @@ mod tests {
     }
 
     #[test]
+    fn shift_keeps_to_45_degrees() {
+        let o = Point::new(1000, 1000);
+        let cases = [
+            ((5000, 1300), None, false, (5000, 1000)),
+            ((1200, -3000), None, false, (1000, -3000)),
+            ((4000, 3600), None, false, (3800, 3800)),
+            ((-2000, 4200), None, false, (-2100, 4100)),
+            ((5000, 1300), None, true, (3150, 3150)),
+            ((5100, 1300), Some(1000.0), false, (5000, 1000)),
+            ((4000, 3600), Some(1000.0), false, (4000, 4000)),
+        ];
+        for ((x, y), step, diagonal, (wx, wy)) in cases {
+            let got = constrain(o, Point::new(x, y), step, diagonal);
+            assert_eq!(got, Point::new(wx, wy), "({x}, {y}) {step:?} {diagonal}");
+        }
+    }
+
+    #[test]
+    fn shift_while_entering_a_line() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Line\"");
+        press(&mut ed, (100, 100), Button::Select);
+        ed.handle(Input::Motion { x: 200, y: 110 });
+        ed.set_shift(true);
+        press(&mut ed, (200, 110), Button::Adjust);
+        let p = paths(&ed);
+        let points: Vec<Point> = p[0].elements.iter().flat_map(|e| e.points()).collect();
+        assert_eq!(points[0].y, points[1].y, "{points:?}");
+    }
+
+    #[test]
     fn grid_lock_snaps_points() {
         let mut ed = test_editor();
         run_str(&mut ed, "GRIDLOCK");
@@ -1104,8 +1172,7 @@ mod tests {
         let p = paths(&ed);
         for e in &p[0].elements {
             for q in e.points() {
-                let step = ed.grid_snap();
-                assert_eq!((q.x % step, q.y % step), (0, 0), "{q:?}");
+                assert_eq!(snap(q, Some(ed.grid_snap())), q);
             }
         }
         assert!(matches!(p[0].elements[0], Element::Move(_)));

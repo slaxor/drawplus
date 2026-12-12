@@ -227,3 +227,36 @@
 .Grid "Grid"
 	"Show"		GRIDSHOW
 	"Lock"		GRIDLOCK
+	"Spacing"		> .Grid.Spacing
+	"Divisions"		> .Grid.Divisions
+	-
+	"Rulers"		RULERS
+	"Units"		> .Grid.Units
+
+.Grid.Spacing "Spacing"
+	"1 mm"		GRIDSPACING "1mm"
+	"2 mm"		GRIDSPACING "2mm"
+	"5 mm"		GRIDSPACING "5mm"
+	"10 mm"		GRIDSPACING "10mm"
+	-
+	"0.05 in"		GRIDSPACING "0.05in"
+	"0.1 in"		GRIDSPACING "0.1in"
+	"0.5 in"		GRIDSPACING "0.5in"
+	"1 in"		GRIDSPACING "1in"
+	-
+	"Other..."		GRIDSPACING
+
+.Grid.Divisions "Divisions"
+	"None"		GRIDDIV 1
+	"2"		GRIDDIV 2
+	"4"		GRIDDIV 4
+	"5"		GRIDDIV 5
+	"10"		GRIDDIV 10
+	-
+	"Other..."		GRIDDIV
+
+.Grid.Units "Units"
+	"mm"		UNITS "mm"
+	"cm"		UNITS "cm"
+	"inches"		UNITS "in"
+	"points"		UNITS "pt"

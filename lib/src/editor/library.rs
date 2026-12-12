@@ -4,7 +4,6 @@
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use wimp::command::{Arg, Call};
 use wimp::input::Button;
 use wimp::menus::{Entry, MenuDef, Submenu};
 
@@ -187,7 +186,7 @@ fn instance(
     library: &Library,
     carry: &Carry,
     d: &mut Drawing,
-    step: Option<i32>,
+    step: Option<f64>,
 ) -> Option<Object> {
     let mut object = library.instance(&carry.name, d)?;
     let b = object.bbox()?;
@@ -202,14 +201,6 @@ fn entry(label: &str, command: String) -> Entry {
         command: Some(command),
         submenu: None,
         separator_after: false,
-    }
-}
-
-/// The library object a command names.
-pub(super) fn name_arg(call: &Call) -> Option<&str> {
-    match &call.arg {
-        Some(Arg::Str(s)) => Some(s),
-        _ => None,
     }
 }
 
@@ -303,7 +294,9 @@ mod tests {
         run_str(&mut ed, "LIBPLACE \"part\"");
         click(&mut ed, (313, 177), Button::Select);
         let b = boxes(&ed)[0];
-        assert_eq!(((b.x0 - 300) % step, (b.y0 - 300) % step), (0, 0), "{b:?}");
+        let steps = |v: i32| f64::from(v - 300) / step;
+        let whole = |v: f64| (v - v.round()).abs() < 1e-3;
+        assert!(whole(steps(b.x0)) && whole(steps(b.y0)), "{b:?}");
     }
 
     #[test]

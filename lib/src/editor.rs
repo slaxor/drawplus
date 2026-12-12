@@ -4,10 +4,12 @@
 
 mod commands;
 mod files;
+mod grid;
 mod help;
 mod library;
 mod pathedit;
 mod prompt;
+mod rulers;
 mod scroll;
 mod tools;
 
@@ -27,10 +29,11 @@ use wimp::popups::{MenuContext, MenuEvent, Popups};
 
 use crate::config::Config;
 use crate::document::Document;
-use crate::drawfile::{Bbox, Drawing, Object, Options, Point, UNITS_PER_INCH};
+use crate::drawfile::{Bbox, Drawing, Object, Options, Point};
 use crate::layers::Layers;
 use crate::render;
 use crate::style::Style;
+use crate::units::Unit;
 use crate::view::View;
 use prompt::Prompt;
 use tools::{Drag, Pending, Tool};
@@ -38,7 +41,6 @@ use tools::{Drag, Pending, Tool};
 const WINDOW_MENU: &str = "Draw.Window";
 const PAPER_EDGE: u32 = 0x00AA_AAAA;
 const OUTSIDE_PAPER: u32 = 0x00DD_DDDD;
-const GRID_DOT: u32 = 0x0044_66AA;
 
 /// What the front end has to do after an input was handled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +96,13 @@ pub struct Editor {
     picker: Option<(FilePicker, files::Purpose)>,
     /// The library object being placed.
     carrying: Option<library::Carry>,
+    /// Units of the rulers and measurements.
+    units: Unit,
+    rulers: bool,
+    /// Shift is held: points go at multiples of 45 degrees.
+    shift: bool,
+    /// The pointer, in window pixels, while it is over the window.
+    pointer: Option<(i32, i32)>,
 }
 
 impl Editor {
@@ -123,6 +132,10 @@ impl Editor {
         Editor {
             picker: None,
             carrying: None,
+            units: Unit::default(),
+            rulers: true,
+            shift: false,
+            pointer: None,
             layers,
             doc,
             config,
@@ -161,6 +174,19 @@ impl Editor {
         help::text(config)
     }
 
+    /// Tells whether Shift is held, which keeps new points and moves at
+    /// multiples of 45 degrees.
+    pub fn set_shift(&mut self, shift: bool) -> Action {
+        if self.shift == shift {
+            return Action::None;
+        }
+        self.shift = shift;
+        match self.pointer {
+            Some((x, y)) if !self.popups.is_open() => self.pointer_moved(x, y),
+            _ => Action::None,
+        }
+    }
+
     /// Shows `msg` in the status line, e.g. a failure of the front end.
     pub fn report(&mut self, msg: impl Into<String>) {
         self.message = Some(msg.into());
@@ -190,7 +216,10 @@ impl Editor {
             }
             Input::Repeat { x, y, count } => self.repeat(x, y, count),
             Input::Release { .. } => self.release(),
-            Input::Motion { x, y } => self.motion(x, y),
+            Input::Motion { x, y } => {
+                self.pointer = Some((x, y));
+                self.motion(x, y)
+            }
             Input::Wheel(lines) => self.scroll_px(0, -lines * scroll::WHEEL_PX),
             Input::Key(stroke) => {
                 self.message = None;
@@ -327,22 +356,6 @@ impl Editor {
         crate::view::paper(self.options.paper, self.options.landscape)
     }
 
-    /// Grid spacing in draw units.
-    fn grid_step(&self) -> i32 {
-        let unit = if self.options.grid_cm {
-            f64::from(UNITS_PER_INCH) / 2.54
-        } else {
-            f64::from(UNITS_PER_INCH)
-        };
-        ((self.options.grid_spacing * unit).round() as i32).max(1)
-    }
-
-    /// The step points snap to when the grid is locked.
-    fn grid_snap(&self) -> i32 {
-        let divisions = i32::try_from(self.options.grid_divisions.max(1)).unwrap_or(1);
-        (self.grid_step() / divisions).max(1)
-    }
-
     /// Saves to the document's file, with the current options.
     fn save(&mut self) -> Action {
         self.options.zoom = self.view.zoom;
@@ -400,10 +413,12 @@ impl Editor {
         Rect::new(i.x, i.y, tools::TOOLBOX_W, i.h - self.status_rect().h)
     }
 
+    /// The drawing area, with the rulers and the toolbox around it.
     fn drawing_rect(&self) -> Rect {
         let i = self.inner();
         let t = self.toolbox_rect();
-        Rect::new(t.right(), i.y, i.w - t.w, t.h)
+        let (left, top) = self.ruler_sizes();
+        Rect::new(t.right() + left, i.y + top, i.w - t.w - left, t.h - top)
     }
 
     /// The draw point under window pixel `x, y`.
@@ -432,6 +447,7 @@ impl Editor {
         self.draw_drawing(canvas);
         self.draw_overlays(canvas);
         self.draw_toolbox(canvas);
+        self.draw_rulers(canvas);
         self.draw_status(canvas);
         let (vertical, horizontal) = self.extents();
         let title = self.title();
@@ -487,27 +503,6 @@ impl Editor {
         }
     }
 
-    fn draw_grid(&self, canvas: &mut Canvas, clip: Rect) {
-        let step = self.grid_step();
-        let px = self.view.k() * f64::from(step);
-        if px < 8.0 {
-            return;
-        }
-        let first = self.to_draw(clip.x, clip.bottom());
-        let last = self.to_draw(clip.right(), clip.y);
-        let start = |v: i32| v.div_euclid(step) * step;
-        for gx in (start(first.x)..=last.x).step_by(step as usize) {
-            for gy in (start(first.y)..=last.y).step_by(step as usize) {
-                let (x, y) = self.to_window(Point::new(gx, gy));
-                for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
-                    if clip.contains(x + dx, y + dy) {
-                        canvas.put(x + dx, y + dy, GRID_DOT);
-                    }
-                }
-            }
-        }
-    }
-
     fn draw_status(&self, canvas: &mut Canvas) {
         let r = self.status_rect();
         canvas.fill(r, GREY1);
@@ -528,6 +523,13 @@ impl Editor {
             .or_else(|| self.message.clone())
             .unwrap_or_else(|| self.hint().into());
         font.draw_str(canvas, x, y, &help, BLACK);
+        if let Some(measure) = self.measurement() {
+            let w = font.str_width(&measure) + 8;
+            let right = Rect::new(r.right() - w, r.y + 1, w, r.h - 1);
+            canvas.fill(right, GREY1);
+            canvas.fill(Rect::new(right.x, right.y, 1, right.h), GREY4);
+            font.draw_str(canvas, right.x + 4, y, &measure, BLACK);
+        }
     }
 }
 

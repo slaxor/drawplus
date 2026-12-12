@@ -14,6 +14,8 @@ pub(super) enum Ask {
     LibraryAdd,
     /// A new name for this library object.
     LibraryRename(String),
+    GridSpacing,
+    GridDivisions,
     ConfirmClose,
 }
 
@@ -30,6 +32,8 @@ impl Prompt {
             Ask::LayerName(n) => format!("Name of layer {n}: "),
             Ask::LibraryAdd => "Add to library as: ".into(),
             Ask::LibraryRename(from) => format!("Rename {from} to: "),
+            Ask::GridSpacing => "Grid spacing (e.g. 2.54mm, 0.1in): ".into(),
+            Ask::GridDivisions => "Grid divisions: ".into(),
             Ask::ConfirmClose => "Drawing modified, discard changes? (y/n) ".into(),
         }
     }
@@ -88,6 +92,11 @@ impl Editor {
             }
             Ask::LibraryAdd => self.library_store(text.trim()),
             Ask::LibraryRename(from) => self.library_rename(&from, text.trim()),
+            Ask::GridSpacing => self.set_grid_spacing(text),
+            Ask::GridDivisions => match text.trim().parse() {
+                Ok(n) => self.set_grid_divisions(n),
+                Err(_) => self.say(format!("Not a number: {text}")),
+            },
             Ask::Rotate => match (text.trim().parse::<f64>(), self.selection_box()) {
                 (Ok(degrees), Some(b)) => {
                     self.rotate_selection(super::commands::centre(b), degrees)

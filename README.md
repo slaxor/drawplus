@@ -40,6 +40,16 @@ layers. Layer names, hidden and locked layers are kept in an object of
 type &4C of drawplus' own (DrawPlus' own settings format is not
 published); other programs skip it.
 
+The grid spacing takes any unit (Menu → Grid → Spacing, or `GRIDSPACING
+"2.54mm"`, `"0.1in"`); Draw files keep it in centimetres or inches. With
+the grid locked, points snap to the grid divided by Divisions (`GRIDDIV
+4`: a quarter grid), shown as small dots once they are far enough apart.
+Rulers along the top and left and the measurements at the right of the
+status line (pointer position, selection size, the step being entered or
+dragged with its length and angle) use millimetres unless Menu → Grid →
+Units says otherwise. Shift keeps lines, moves and dragged points at
+multiples of 45 degrees and makes rectangles and ellipses square.
+
 The object library works as in DrawPlus and Vector: Menu → Library → Add
 selection stores the selection under a name, choosing a name picks up a
 copy to place, Select places it, Adjust places it and keeps another in
