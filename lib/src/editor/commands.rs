@@ -148,6 +148,11 @@ pub static COMMANDS: &[Command] = &[
         },
     ),
     cmd(
+        "PATHMOVE",
+        "Start a new part of the path being entered (Draw's Move)",
+        |ed, _| ed.path_move(),
+    ),
+    cmd(
         "TOOL",
         "Choose a tool: Select, Line, Polygon, Curve, ClosedCurve, Rectangle, Ellipse, Text",
         |ed, call| match call.str().and_then(Tool::by_name) {

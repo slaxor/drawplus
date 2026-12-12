@@ -172,14 +172,15 @@
 	"72 pt"		FONTSIZE 72
 
 .Enter "Enter"
-	"Select"		TOOL "Select"
 	"Lines"		TOOL "Line"
 	"Closed lines"		TOOL "Polygon"
 	"Curve"		TOOL "Curve"
 	"Closed curve"		TOOL "ClosedCurve"
+	"Move"		PATHMOVE
 	"Rectangle"		TOOL "Rectangle"
 	"Ellipse"		TOOL "Ellipse"
 	"Text"		TOOL "Text"
+	"Select"		TOOL "Select"
 
 .Select "Select"
 	"Select all"		SELECTALL

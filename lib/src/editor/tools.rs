@@ -24,7 +24,7 @@ const ANGLE_STEP: f64 = 15.0;
 /// How close to an object a click must be, in pixels.
 const SLOP_PX: f64 = 3.0;
 
-/// The drawing tools, in toolbox order.
+/// The drawing tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tool {
     Select,
@@ -38,7 +38,6 @@ pub(super) enum Tool {
 }
 
 const TOOLS: [Tool; 8] = [
-    Tool::Select,
     Tool::Line,
     Tool::Polygon,
     Tool::Curve,
@@ -46,6 +45,41 @@ const TOOLS: [Tool; 8] = [
     Tool::Rectangle,
     Tool::Ellipse,
     Tool::Text,
+    Tool::Select,
+];
+
+/// A toolbox button: a tool, or Move, which starts a new sub-path of
+/// the path being entered and leaves the tool as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolButton {
+    Tool(Tool),
+    Move,
+}
+
+/// The toolbox from top to bottom, in Draw's order.
+const BUTTONS: [ToolButton; 9] = [
+    ToolButton::Tool(Tool::Line),
+    ToolButton::Tool(Tool::Polygon),
+    ToolButton::Tool(Tool::Curve),
+    ToolButton::Tool(Tool::ClosedCurve),
+    ToolButton::Move,
+    ToolButton::Tool(Tool::Rectangle),
+    ToolButton::Tool(Tool::Ellipse),
+    ToolButton::Tool(Tool::Text),
+    ToolButton::Tool(Tool::Select),
+];
+
+const MOVE_ICON: &[&str] = &[
+    "..........",
+    "..........",
+    "......X...",
+    ".......X..",
+    "XX.XX.XXXX",
+    ".......X..",
+    "......X...",
+    "..........",
+    "..........",
+    "..........",
 ];
 
 impl Tool {
@@ -73,7 +107,7 @@ impl Tool {
         match self {
             Tool::Select => "Select: pick/drag; Adjust: add/remove; handles: scale, rotate",
             Tool::Line | Tool::Polygon | Tool::Curve | Tool::ClosedCurve => {
-                "Select adds points; Adjust, Return or double-click ends; Escape abandons"
+                "Select adds points; Move starts a new part; Adjust/Return/double-click ends"
             }
             Tool::Rectangle | Tool::Ellipse => "Select one corner, then the opposite one",
             Tool::Text => "Select places the caret; type, then Return",
@@ -219,9 +253,11 @@ pub(super) enum Drag {
 /// An object being entered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Pending {
-    /// Fixed points and the one following the pointer.
+    /// Fixed points and the one following the pointer; `breaks` are
+    /// where moves start new sub-paths.
     Points {
         points: Vec<Point>,
+        breaks: Vec<usize>,
         at: Point,
     },
     /// One corner fixed, the other following the pointer.
@@ -249,22 +285,38 @@ impl Editor {
     pub(super) fn toolbox_press(&mut self, _x: i32, y: i32) -> Action {
         let r = self.toolbox_rect();
         let i = (y - r.y - 2) / BUTTON;
-        match usize::try_from(i).ok().and_then(|i| TOOLS.get(i)) {
-            Some(&tool) => self.set_tool(tool),
+        match usize::try_from(i).ok().and_then(|i| BUTTONS.get(i)) {
+            Some(&ToolButton::Tool(tool)) => self.set_tool(tool),
+            Some(ToolButton::Move) => self.path_move(),
             None => Action::None,
         }
+    }
+
+    /// Draw's Move: the next point starts a new sub-path of the path
+    /// being entered, e.g. the hole in a shape. A path cannot start or
+    /// end with a move.
+    pub(super) fn path_move(&mut self) -> Action {
+        let Some(Pending::Points { points, breaks, .. }) = &mut self.pending else {
+            return self.say("Move works while entering lines or curves");
+        };
+        let start = breaks.last().copied().unwrap_or(0);
+        if points.len() - start < 2 {
+            return self.say("Draw at least one segment before a move");
+        }
+        breaks.push(points.len());
+        Action::Redraw
     }
 
     pub(super) fn draw_toolbox(&self, canvas: &mut Canvas) {
         let r = self.toolbox_rect();
         canvas.fill(r, GREY1);
         canvas.fill(Rect::new(r.right() - 1, r.y, 1, r.h), GREY4);
-        for (i, tool) in TOOLS.into_iter().enumerate() {
+        for (i, button) in BUTTONS.into_iter().enumerate() {
             let b = Rect::new(r.x + 2, r.y + 2 + i as i32 * BUTTON, BUTTON - 2, BUTTON - 2);
             if b.bottom() > r.bottom() {
                 break;
             }
-            let chosen = tool == self.tool;
+            let chosen = button == ToolButton::Tool(self.tool);
             let (face, ink) = if chosen {
                 (GREY4, WHITE)
             } else {
@@ -276,7 +328,11 @@ impl Editor {
                 if chosen { BLACK } else { WHITE },
                 if chosen { WHITE } else { BLACK },
             );
-            draw_icon(canvas, b, tool.icon(), ink);
+            let icon = match button {
+                ToolButton::Tool(tool) => tool.icon(),
+                ToolButton::Move => MOVE_ICON,
+            };
+            draw_icon(canvas, b, icon, ink);
         }
     }
 
@@ -299,7 +355,7 @@ impl Editor {
                 None => self.select_press(x, y, button),
             },
             tool if tool.entering_points() => match (&mut self.pending, button) {
-                (Some(Pending::Points { points, at }), Button::Select) => {
+                (Some(Pending::Points { points, at, .. }), Button::Select) => {
                     points.push(p);
                     *at = p;
                     Action::Redraw
@@ -311,6 +367,7 @@ impl Editor {
                 (_, Button::Select) => {
                     self.pending = Some(Pending::Points {
                         points: vec![p],
+                        breaks: Vec::new(),
                         at: p,
                     });
                     Action::Redraw
@@ -537,17 +594,24 @@ impl Editor {
     pub(super) fn pending_object(&self) -> Option<Object> {
         let style = &self.style;
         Some(match self.pending.as_ref()? {
-            Pending::Points { points, at } => {
+            Pending::Points { points, breaks, at } => {
                 let mut all = points.clone();
                 if all.last() != Some(at) {
                     all.push(*at);
                 }
-                let elements = match self.tool {
-                    Tool::Polygon => edit::polyline(&all, true),
-                    Tool::Curve => edit::smooth(&all, false),
-                    Tool::ClosedCurve => edit::smooth(&all, true),
-                    _ => edit::polyline(&all, false),
-                };
+                let starts = std::iter::once(0).chain(breaks.iter().copied());
+                let ends = breaks.iter().copied().chain(std::iter::once(all.len()));
+                let elements = starts
+                    .zip(ends)
+                    .map(|(a, b)| &all[a..b])
+                    .filter(|part| part.len() > 1)
+                    .flat_map(|part| match self.tool {
+                        Tool::Polygon => edit::polyline(part, true),
+                        Tool::Curve => edit::smooth(part, false),
+                        Tool::ClosedCurve => edit::smooth(part, true),
+                        _ => edit::polyline(part, false),
+                    })
+                    .collect();
                 Object::Path(style.path(elements))
             }
             Pending::Corners { from, at } => {
@@ -582,7 +646,7 @@ impl Editor {
             return Action::None;
         };
         let degenerate = match &pending {
-            Pending::Points { points, at } => points.len() < 2 && points.first() == Some(at),
+            Pending::Points { points, at, .. } => points.len() < 2 && points.first() == Some(at),
             Pending::Corners { from, at } => from.x == at.x || from.y == at.y,
             Pending::Text { text, .. } => text.is_empty(),
         };
@@ -590,9 +654,12 @@ impl Editor {
             return Action::Redraw;
         }
         let pending = match pending {
-            Pending::Points { points, .. } => {
+            Pending::Points {
+                points, mut breaks, ..
+            } => {
                 let at = *points.last().expect("not degenerate");
-                Pending::Points { points, at }
+                breaks.retain(|&b| b < points.len());
+                Pending::Points { points, breaks, at }
             }
             other => other,
         };
@@ -1029,16 +1096,58 @@ mod tests {
     }
 
     #[test]
+    fn move_starts_a_new_part_of_the_path() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "TOOL \"Polygon\"");
+        for (x, y) in [(100, 100), (300, 100), (200, 300)] {
+            press(&mut ed, (x, y), Button::Select);
+        }
+        run_str(&mut ed, "PATHMOVE");
+        for (x, y) in [(180, 150), (220, 150)] {
+            press(&mut ed, (x, y), Button::Select);
+        }
+        press(&mut ed, (200, 200), Button::Adjust);
+        let kinds: Vec<&str> = paths(&ed)[0]
+            .elements
+            .iter()
+            .map(|e| match e {
+                Element::Move(_) => "M",
+                Element::Line(_) => "L",
+                Element::Curve(..) => "C",
+                Element::Close => "Z",
+            })
+            .collect();
+        assert_eq!(kinds, ["M", "L", "L", "Z", "M", "L", "L", "Z"]);
+    }
+
+    #[test]
+    fn move_needs_a_segment_first() {
+        let mut ed = test_editor();
+        run_str(&mut ed, "PATHMOVE");
+        assert!(ed.message.is_some(), "nothing being entered");
+        run_str(&mut ed, "TOOL \"Line\"");
+        press(&mut ed, (100, 100), Button::Select);
+        ed.message = None;
+        run_str(&mut ed, "PATHMOVE");
+        assert!(ed.message.is_some(), "no segment yet");
+    }
+
+    #[test]
     fn toolbox_buttons_choose_tools() {
         let mut ed = test_editor();
         let r = ed.toolbox_rect();
-        for (i, tool) in TOOLS.into_iter().enumerate() {
+        for (i, button) in BUTTONS.into_iter().enumerate() {
+            let before = ed.tool;
             press(
                 &mut ed,
                 (r.x + 10, r.y + 10 + i as i32 * BUTTON),
                 Button::Select,
             );
-            assert_eq!(ed.tool, tool);
+            let want = match button {
+                ToolButton::Tool(tool) => tool,
+                ToolButton::Move => before,
+            };
+            assert_eq!(ed.tool, want, "button {i}");
         }
     }
 }
