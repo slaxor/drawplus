@@ -21,6 +21,7 @@
 .Misc "Misc"
 	"Open..."		OPEN
 	"New drawing"		NEWFILE
+	"Print"		PRINT
 	"Paper"		> .Misc.Paper
 	-
 	"Close"		CLOSEWINDOW
@@ -39,6 +40,7 @@
 	"Save"		QUICKSAVE
 	"Save as..."		SAVE
 	"Export SVG..."		EXPORTSVG
+	"Export PDF..."		EXPORTPDF
 
 .Style "Style"
 	"Line width"		> .Style.Width

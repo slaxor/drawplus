@@ -12,6 +12,7 @@
 //! divisions 2
 //! gridshow off
 //! gridlock off
+//! print lp -o print-scaling=none
 //! ```
 
 use std::io;
@@ -35,6 +36,8 @@ pub struct Settings {
     /// Paper and grid of new drawings; zoom and the rest are Draw's
     /// defaults.
     pub options: Options,
+    /// The command PRINT runs, the PDF file's name added at the end.
+    pub print: String,
 }
 
 impl Default for Settings {
@@ -45,6 +48,7 @@ impl Default for Settings {
             rulers: true,
             library: true,
             options: Options::default(),
+            print: "lp -o print-scaling=none".into(),
         }
     }
 }
@@ -93,6 +97,7 @@ impl Settings {
                 Some((v, unit)) => (o.grid_spacing, o.grid_cm) = units::grid_spacing(v, unit),
                 None => return false,
             },
+            ("print", _) => self.print = value.into(),
             ("divisions", _) => match value.parse() {
                 Ok(n @ 1..=100) => o.grid_divisions = n,
                 _ => return false,
@@ -116,6 +121,7 @@ impl Settings {
             ("divisions", o.grid_divisions.to_string()),
             ("gridshow", on(o.grid_shown).into()),
             ("gridlock", on(o.grid_locked).into()),
+            ("print", self.print.clone()),
         ];
         let mut text = String::from("| drawplus defaults, written by drawplus\n");
         for (name, value) in lines {

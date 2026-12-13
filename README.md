@@ -73,6 +73,14 @@ of their own use the defaults in `~/.config/drawplus/settings`
 the current drawing's units, rulers, library pane, paper and grid the
 defaults, which new drawings start with.
 
+Menu → Misc → Print (Ctrl-P) prints the shown layers on the paper at
+true size, so PCB artwork comes out 1:1: drawplus writes a PDF of the
+page and hands it to the `print` command of the settings file, `lp -o
+print-scaling=none` unless you change it. Menu → Save → Export PDF writes
+the same PDF to a file: the paper of the drawing's options, the drawing
+where it sits on it, paths as vectors, text as glyph outlines, JPEGs as
+they are, nothing compressed.
+
 Menu → Save → Export SVG writes the shown layers as SVG, in points:
 paths with their colours, widths, joins, caps and dashes; text and text
 areas as outlines of the glyphs drawplus draws (they look the same

@@ -9,6 +9,7 @@ mod help;
 mod libpane;
 mod library;
 mod pathedit;
+mod print;
 mod prompt;
 mod rulers;
 mod scroll;

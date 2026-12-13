@@ -10,7 +10,7 @@ use wimp::input::Input;
 use super::{Action, Editor};
 use crate::drawfile;
 use crate::library::{self, Library};
-use crate::svg;
+use crate::{pdf, svg};
 
 /// What the chosen file is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +20,7 @@ pub(super) enum Purpose {
     LoadLibrary,
     SaveLibrary,
     ExportSvg,
+    ExportPdf,
 }
 
 impl Editor {
@@ -49,15 +50,27 @@ impl Editor {
         self.show_picker(picker, Purpose::SaveLibrary)
     }
 
-    /// Shows the picker for an SVG file, named after the drawing.
-    pub(super) fn pick_export_svg(&mut self) -> Action {
+    /// Shows the picker for an SVG or PDF file, named after the drawing.
+    pub(super) fn pick_export(&mut self, purpose: Purpose) -> Action {
         let path = self
             .doc
             .path
             .clone()
             .unwrap_or_else(|| PathBuf::from("Drawing"));
-        let picker = FilePicker::save(Some(&svg_name(&path)));
-        self.show_picker(picker, Purpose::ExportSvg)
+        let extension = if purpose == Purpose::ExportPdf {
+            "pdf"
+        } else {
+            "svg"
+        };
+        let picker = FilePicker::save(Some(&export_name(&path, extension)));
+        self.show_picker(picker, purpose)
+    }
+
+    /// The shown layers as a PDF of the paper.
+    pub(super) fn pdf(&self) -> Vec<u8> {
+        let typeface = self.config.typeface();
+        let hidden = self.layers.hidden_mask();
+        pdf::export(&self.doc.drawing, &typeface, hidden, self.paper())
     }
 
     fn show_picker(&mut self, picker: FilePicker, purpose: Purpose) -> Action {
@@ -104,10 +117,15 @@ impl Editor {
                 }
                 Err(e) => self.say(format!("{}: {e}", path.display())),
             },
-            Purpose::ExportSvg => {
-                let typeface = self.config.typeface();
-                let svg = svg::export(&self.doc.drawing, &typeface, self.layers.hidden_mask());
-                match std::fs::write(&path, svg) {
+            Purpose::ExportSvg | Purpose::ExportPdf => {
+                let bytes = if purpose == Purpose::ExportPdf {
+                    self.pdf()
+                } else {
+                    let typeface = self.config.typeface();
+                    let hidden = self.layers.hidden_mask();
+                    svg::export(&self.doc.drawing, &typeface, hidden).into_bytes()
+                };
+                match std::fs::write(&path, bytes) {
                     Ok(()) => self.say(format!("Exported {}", path.display())),
                     Err(e) => self.say(format!("{}: {e}", path.display())),
                 }
@@ -127,8 +145,8 @@ impl Editor {
     }
 }
 
-/// `path` with its `,xxx` filetype suffix replaced by `.svg`.
-fn svg_name(path: &Path) -> PathBuf {
+/// `path` with its `,xxx` filetype suffix replaced by `.extension`.
+fn export_name(path: &Path, extension: &str) -> PathBuf {
     let typed = wimp::filetype::of(path).is_some();
     let name = path
         .file_name()
@@ -138,7 +156,7 @@ fn svg_name(path: &Path) -> PathBuf {
         Some((stem, _)) if typed => stem,
         _ => name.as_str(),
     };
-    path.with_file_name(format!("{stem}.svg"))
+    path.with_file_name(format!("{stem}.{extension}"))
 }
 
 #[cfg(test)]
@@ -207,15 +225,16 @@ mod tests {
     }
 
     #[test]
-    fn svg_files_are_named_after_the_drawing() {
+    fn exports_are_named_after_the_drawing() {
         let cases = [
-            ("dir/pic,aff", "dir/pic.svg"),
-            ("pic", "pic.svg"),
-            ("a,b", "a,b.svg"),
-            ("a.b,aff", "a.b.svg"),
+            ("dir/pic,aff", "svg", "dir/pic.svg"),
+            ("pic", "pdf", "pic.pdf"),
+            ("a,b", "svg", "a,b.svg"),
+            ("a.b,aff", "pdf", "a.b.pdf"),
         ];
-        for (drawing, want) in cases {
-            assert_eq!(svg_name(Path::new(drawing)), PathBuf::from(want));
+        for (drawing, extension, want) in cases {
+            let got = export_name(Path::new(drawing), extension);
+            assert_eq!(got, PathBuf::from(want));
         }
     }
 

@@ -42,8 +42,10 @@ impl Editor {
     /// Makes this window's settings the defaults: for drawings without
     /// their own, and for the paper and grid of new drawings.
     pub(super) fn make_default(&mut self) -> Action {
+        let kept = self.config.settings.borrow().clone();
         let defaults = Settings {
-            path: self.config.settings.borrow().path.clone(),
+            path: kept.path,
+            print: kept.print,
             units: self.units,
             rulers: self.rulers,
             library: self.library_pane,

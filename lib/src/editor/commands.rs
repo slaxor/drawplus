@@ -6,6 +6,7 @@ use std::rc::Rc;
 use wimp::command::{Arg, Call};
 use wimp::popups::MenuHost;
 
+use super::files::Purpose;
 use super::prompt::Ask;
 use super::tools::Tool;
 use super::{Action, Editor};
@@ -46,7 +47,17 @@ pub static COMMANDS: &[Command] = &[
     cmd(
         "EXPORTSVG",
         "Export the shown layers as an SVG file",
-        |ed, _| ed.pick_export_svg(),
+        |ed, _| ed.pick_export(Purpose::ExportSvg),
+    ),
+    cmd(
+        "EXPORTPDF",
+        "Export the shown layers on the paper as a PDF file, true size",
+        |ed, _| ed.pick_export(Purpose::ExportPdf),
+    ),
+    cmd(
+        "PRINT",
+        "Print the shown layers on the paper, true size, with the print command",
+        |ed, _| ed.print(),
     ),
     cmd("OPEN", "Open a Draw file in a new window", |ed, _| {
         ed.pick_open()

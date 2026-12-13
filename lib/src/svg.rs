@@ -1,18 +1,14 @@
-//! Writing a drawing as SVG: paths keep their style, text and text areas
-//! become outlines of the glyphs drawplus draws (so they look the same
-//! without RISC OS fonts), sprites and JPEGs are embedded. Coordinates
-//! are in points, the page is the box around what is exported.
+//! Writing a drawing as SVG from its [vector pieces](crate::vector):
+//! paths keep their style, text and text areas are outlines, sprites are
+//! embedded as PNG and JPEGs as they are. Coordinates are in points, the
+//! page is the box around what is exported.
 
 use std::fmt::Write;
 
-use tiny_skia::{Path as SkPath, PathSegment};
-
-use crate::drawfile::{
-    Cap, Colour, Drawing, Element, FontTable, Join, Object, Opaque, Path, Point,
-};
-use crate::images::{self, JPEG};
-use crate::render::{self, Typeface};
-use crate::{edit, png, text, textarea};
+use crate::drawfile::{Cap, Drawing, Join};
+use crate::png;
+use crate::render::Typeface;
+use crate::vector::{self, Piece, Pixels, Seg, Stroke, compose, num};
 
 /// Draw units per point.
 const PT: f64 = 640.0;
@@ -22,21 +18,17 @@ const THIN: f64 = 0.25;
 /// The SVG of the top-level objects of `drawing` not on a layer set in
 /// `hidden_layers`.
 pub fn export(drawing: &Drawing, typeface: &Typeface, hidden_layers: u32) -> String {
-    let shown: Vec<&Object> = drawing
-        .objects
-        .iter()
-        .filter(|o| hidden_layers >> o.layer() & 1 == 0 && edit::selectable(o))
-        .collect();
-    let bbox = shown
-        .iter()
-        .filter_map(|o| o.bbox())
-        .reduce(|a, b| a.union(b));
-    let bbox = bbox.unwrap_or_default();
+    let bbox = vector::bbox(drawing, hidden_layers);
     let mut w = Writer {
         out: String::new(),
-        origin: (f64::from(bbox.x0), f64::from(bbox.y1)),
-        typeface,
-        table: drawing.fonts(),
+        to_page: [
+            1.0 / PT,
+            0.0,
+            0.0,
+            -1.0 / PT,
+            -f64::from(bbox.x0) / PT,
+            f64::from(bbox.y1) / PT,
+        ],
     };
     let (width, height) = (
         num(f64::from(bbox.x1 - bbox.x0) / PT),
@@ -49,274 +41,130 @@ pub fn export(drawing: &Drawing, typeface: &Typeface, hidden_layers: u32) -> Str
          xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
          width=\"{width}pt\" height=\"{height}pt\" viewBox=\"0 0 {width} {height}\">\n"
     );
-    shown.into_iter().for_each(|o| w.object(o));
+    for piece in vector::pieces(drawing, typeface, hidden_layers) {
+        w.piece(&piece);
+    }
     w.out.push_str("</svg>\n");
     w.out
 }
 
-struct Writer<'a> {
+struct Writer {
     out: String,
-    /// Draw coordinates of the page's top left.
-    origin: (f64, f64),
-    typeface: &'a Typeface<'a>,
-    table: Option<&'a FontTable>,
+    /// Draw units to page points, y down.
+    to_page: [f64; 6],
 }
 
-impl Writer<'_> {
-    /// Page coordinates in points of draw coordinates `x, y`.
-    fn at(&self, x: f64, y: f64) -> (String, String) {
-        (num((x - self.origin.0) / PT), num((self.origin.1 - y) / PT))
+impl Writer {
+    fn at(&self, x: f64, y: f64) -> String {
+        let [a, b, c, d, e, f] = self.to_page;
+        format!("{} {}", num(a * x + c * y + e), num(b * x + d * y + f))
     }
 
-    fn object(&mut self, object: &Object) {
-        match object {
-            Object::Path(p) => self.path(p),
-            Object::Text(t) => {
-                let shape = text::shape(t, self.typeface.fonts, self.table, self.typeface.system);
-                self.glyphs(shape.path.as_ref(), t.colour);
+    fn piece(&mut self, piece: &Piece) {
+        match piece {
+            Piece::Shape {
+                segs,
+                fill,
+                even_odd,
+                stroke,
+            } => {
+                let d = self.d(segs);
+                let fill = fill.map_or_else(|| "none".into(), hex);
+                let _ = write!(self.out, "<path d=\"{d}\" fill=\"{fill}\"");
+                if *even_odd {
+                    self.out.push_str(" fill-rule=\"evenodd\"");
+                }
+                if let Some(stroke) = stroke {
+                    self.stroke(stroke);
+                }
+                self.out.push_str("/>\n");
             }
-            Object::Group(g) => {
+            Piece::Picture {
+                width,
+                height,
+                place,
+                pixels,
+            } => {
+                let (href, smooth) = match pixels {
+                    Pixels::Rgba(rgba) => (
+                        data_uri("image/png", &png::encode(*width, *height, rgba)),
+                        " image-rendering=\"pixelated\"",
+                    ),
+                    Pixels::Jpeg(bytes) => (data_uri("image/jpeg", bytes), ""),
+                };
+                let m = compose(self.to_page, *place).map(num).join(" ");
+                let _ = writeln!(
+                    self.out,
+                    "<image width=\"{width}\" height=\"{height}\" transform=\"matrix({m})\"{smooth} \
+                     preserveAspectRatio=\"none\" xlink:href=\"{href}\"/>"
+                );
+            }
+            Piece::Group(inner) => {
                 self.out.push_str("<g>\n");
-                g.objects.iter().for_each(|o| self.object(o));
+                inner.iter().for_each(|p| self.piece(p));
                 self.out.push_str("</g>\n");
             }
-            Object::Tagged(t) => self.object(&t.object),
-            Object::Opaque(o) if o.kind == 9 => self.text_area(o),
-            Object::Opaque(o) => self.picture(o),
-            Object::FontTable(_) => {}
         }
     }
 
-    fn path(&mut self, p: &Path) {
-        let d = self.elements(&p.elements);
-        let fill = colour(p.fill);
-        let _ = write!(self.out, "<path d=\"{d}\" fill=\"{fill}\"");
-        if p.even_odd() {
-            self.out.push_str(" fill-rule=\"evenodd\"");
-        }
-        if p.outline != Colour::NONE {
-            self.stroke(p);
-        }
-        self.out.push_str("/>\n");
-        if let Some(line) = p.outline.components().map(|_| p.outline) {
-            for head in render::triangle_caps(p) {
-                self.glyphs(Some(&head), line);
-            }
-        }
+    fn d(&self, segs: &[Seg]) -> String {
+        let parts: Vec<String> = segs
+            .iter()
+            .map(|seg| match *seg {
+                Seg::Move(x, y) => format!("M {}", self.at(x, y)),
+                Seg::Line(x, y) => format!("L {}", self.at(x, y)),
+                Seg::Curve([ax, ay, bx, by, x, y]) => format!(
+                    "C {} {} {}",
+                    self.at(ax, ay),
+                    self.at(bx, by),
+                    self.at(x, y)
+                ),
+                Seg::Close => "Z".into(),
+            })
+            .collect();
+        parts.join(" ")
     }
 
-    fn stroke(&mut self, p: &Path) {
-        let width = if p.width == 0 {
-            THIN
-        } else {
-            f64::from(p.width) / PT
-        };
-        let cap = match p.end_cap() {
-            Cap::Butt | Cap::Triangle => "butt",
-            Cap::Round => "round",
-            Cap::Square => "square",
-        };
-        let join = match p.join() {
-            Join::Mitred => "miter",
-            Join::Round => "round",
-            Join::Bevelled => "bevel",
-        };
+    fn stroke(&mut self, s: &Stroke) {
+        let width = if s.width == 0.0 { THIN } else { s.width / PT };
         let _ = write!(
             self.out,
-            " stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\"",
-            colour(p.outline),
+            " stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\"",
+            hex(s.colour),
             num(width),
+            cap(s.cap),
+            join(s.join),
         );
-        if let Some(dash) = &p.dash {
-            let lengths: Vec<String> = dash
-                .pattern
-                .iter()
-                .map(|&l| num(f64::from(l) / PT))
-                .collect();
+        if let Some((lengths, offset)) = &s.dash {
+            let lengths: Vec<String> = lengths.iter().map(|&l| num(l / PT)).collect();
             let _ = write!(
                 self.out,
                 " stroke-dasharray=\"{}\" stroke-dashoffset=\"{}\"",
                 lengths.join(" "),
-                num(f64::from(dash.offset) / PT),
+                num(offset / PT),
             );
         }
     }
+}
 
-    fn elements(&self, elements: &[Element]) -> String {
-        let mut d = String::new();
-        let point = |d: &mut String, p: Point| {
-            let (x, y) = self.at(f64::from(p.x), f64::from(p.y));
-            let _ = write!(d, " {x} {y}");
-        };
-        for e in elements {
-            match *e {
-                Element::Move(p) => {
-                    d.push_str(" M");
-                    point(&mut d, p);
-                }
-                Element::Line(p) => {
-                    d.push_str(" L");
-                    point(&mut d, p);
-                }
-                Element::Curve(a, b, p) => {
-                    d.push_str(" C");
-                    [a, b, p].into_iter().for_each(|q| point(&mut d, q));
-                }
-                Element::Close => d.push_str(" Z"),
-            }
-        }
-        d.trim_start().into()
-    }
-
-    /// A filled outline in draw units, e.g. the glyphs of a text.
-    fn glyphs(&mut self, path: Option<&SkPath>, fill: Colour) {
-        let (Some(path), Some(_)) = (path, fill.components()) else {
-            return;
-        };
-        let mut d = String::new();
-        let point = |d: &mut String, p: tiny_skia::Point| {
-            let (x, y) = self.at(f64::from(p.x), f64::from(p.y));
-            let _ = write!(d, " {x} {y}");
-        };
-        for segment in path.segments() {
-            match segment {
-                PathSegment::MoveTo(p) => {
-                    d.push_str(" M");
-                    point(&mut d, p);
-                }
-                PathSegment::LineTo(p) => {
-                    d.push_str(" L");
-                    point(&mut d, p);
-                }
-                PathSegment::QuadTo(a, p) => {
-                    d.push_str(" Q");
-                    [a, p].into_iter().for_each(|q| point(&mut d, q));
-                }
-                PathSegment::CubicTo(a, b, p) => {
-                    d.push_str(" C");
-                    [a, b, p].into_iter().for_each(|q| point(&mut d, q));
-                }
-                PathSegment::Close => d.push_str(" Z"),
-            }
-        }
-        let _ = writeln!(
-            self.out,
-            "<path d=\"{}\" fill=\"{}\"/>",
-            d.trim_start(),
-            colour(fill)
-        );
-    }
-
-    fn text_area(&mut self, o: &Opaque) {
-        let laid = textarea::layout(&o.data, self.typeface);
-        for t in &laid.lines {
-            let shape = text::shape(
-                t,
-                self.typeface.fonts,
-                Some(&laid.table),
-                self.typeface.system,
-            );
-            self.glyphs(shape.path.as_ref(), t.colour);
-        }
-    }
-
-    /// A sprite, transformed sprite or JPEG as an embedded image; other
-    /// objects are left out.
-    fn picture(&mut self, o: &Opaque) {
-        let (image, href) = match o.kind {
-            5 => images::sprite(&o.data).map(|i| {
-                let png = png::encode(i.width, i.height, &i.rgba);
-                (i, data_uri("image/png", &png))
-            }),
-            13 => o
-                .data
-                .get(images::TRANSFORMED_SPRITE.picture..)
-                .and_then(images::sprite)
-                .map(|i| {
-                    let png = png::encode(i.width, i.height, &i.rgba);
-                    (i, data_uri("image/png", &png))
-                }),
-            16 => images::jpeg(&o.data).and_then(|i| {
-                let len = usize::try_from(images::word(&o.data, 40)?).ok()?;
-                let bytes = o.data.get(JPEG.picture..JPEG.picture + len)?;
-                Some((i, data_uri("image/jpeg", bytes)))
-            }),
-            _ => None,
-        }
-        .unzip();
-        let (Some(image), Some(href)) = (image, href) else {
-            return;
-        };
-        let (w, h) = (f64::from(image.width), f64::from(image.height));
-        let place = match images::layout(o.kind) {
-            None => {
-                let b = o.bbox;
-                let (bw, bh) = (f64::from(b.x1 - b.x0), f64::from(b.y1 - b.y0));
-                [bw / w, 0.0, 0.0, -bh / h, f64::from(b.x0), f64::from(b.y1)]
-            }
-            Some(layout) => {
-                let Some(m) = images::matrix(&o.data, layout.matrix) else {
-                    return;
-                };
-                let [a, b, c, d, e, f] = m.0.map(f64::from);
-                let k = 65536.0;
-                let (px, py) = image.pixel;
-                let pixels = [px, 0.0, 0.0, -py, 0.0, h * py];
-                compose([a / k, b / k, c / k, d / k, e, f], pixels)
-            }
-        };
-        let to_page = [
-            1.0 / PT,
-            0.0,
-            0.0,
-            -1.0 / PT,
-            -self.origin.0 / PT,
-            self.origin.1 / PT,
-        ];
-        let m = compose(to_page, place).map(num).join(" ");
-        let smooth = if o.kind == 16 {
-            ""
-        } else {
-            " image-rendering=\"pixelated\""
-        };
-        let _ = writeln!(
-            self.out,
-            "<image width=\"{w}\" height=\"{h}\" transform=\"matrix({m})\"{smooth} \
-             preserveAspectRatio=\"none\" xlink:href=\"{href}\"/>"
-        );
+fn cap(c: Cap) -> &'static str {
+    match c {
+        Cap::Butt | Cap::Triangle => "butt",
+        Cap::Round => "round",
+        Cap::Square => "square",
     }
 }
 
-/// `m` after `n`, as SVG matrices `a b c d e f`.
-fn compose(m: [f64; 6], n: [f64; 6]) -> [f64; 6] {
-    let [a, b, c, d, e, f] = m;
-    let [p, q, r, s, t, u] = n;
-    [
-        a * p + c * q,
-        b * p + d * q,
-        a * r + c * s,
-        b * r + d * s,
-        a * t + c * u + e,
-        b * t + d * u + f,
-    ]
-}
-
-fn colour(c: Colour) -> String {
-    match c.components() {
-        Some((r, g, b)) => format!("#{r:02x}{g:02x}{b:02x}"),
-        None => "none".into(),
+fn join(j: Join) -> &'static str {
+    match j {
+        Join::Mitred => "miter",
+        Join::Round => "round",
+        Join::Bevelled => "bevel",
     }
 }
 
-/// `v` with at most three decimals and no trailing zeros.
-fn num(v: f64) -> String {
-    let text = format!("{v:.3}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text == "-0" {
-        "0".into()
-    } else {
-        text.into()
-    }
+fn hex((r, g, b): (u8, u8, u8)) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 fn data_uri(mime: &str, bytes: &[u8]) -> String {
@@ -346,7 +194,8 @@ fn base64(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::config::Config;
-    use crate::drawfile::{Bbox, Dash};
+    use crate::drawfile::{Bbox, Colour, Dash, Object, Opaque, Path, Point};
+    use crate::edit;
     use crate::style::Style;
 
     fn export_objects(objects: Vec<Object>) -> String {
@@ -437,11 +286,5 @@ mod tests {
         for (bytes, want) in cases {
             assert_eq!(base64(bytes), want);
         }
-        let m = [2.0, 0.0, 0.0, 3.0, 1.0, 1.0];
-        assert_eq!(
-            compose(m, [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
-            [2.0, 0.0, 0.0, 3.0, 3.0, 4.0]
-        );
-        assert_eq!([num(1.0), num(-0.0001), num(2.54321)], ["1", "0", "2.543"]);
     }
 }
