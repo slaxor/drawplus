@@ -26,15 +26,16 @@
         xorg.libXrandr
       ];
       runtimePath = pkgs.lib.makeLibraryPath runtimeLibs;
+      cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
     in
     {
       packages.x86_64-linux.default = pkgs.rustPlatform.buildRustPackage {
         pname = "drawplus";
-        version = "0.1.0";
+        version = cargoToml.workspace.package.version;
         src = ./.;
         cargoLock = {
           lockFile = ./Cargo.lock;
-          outputHashes."wimp-0.1.0" = "sha256-O/iBfI8fT8iDemhTnZyefpkfbuoUqMFp9dbGClvV+9Q=";
+          outputHashes = builtins.fromJSON (builtins.readFile ./outputHashes.json);
         };
         nativeBuildInputs = [ pkgs.makeWrapper ];
         postFixup = ''
@@ -50,6 +51,7 @@
         packages = [
           rust
           pkgs.just
+          pkgs.jq
           pkgs.cargo-nextest
           pkgs.fontconfig.bin
         ];
