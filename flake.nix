@@ -41,6 +41,10 @@
           patchelf --add-rpath ${runtimePath} $out/bin/drawplus
           wrapProgram $out/bin/drawplus --prefix PATH : ${pkgs.fontconfig.bin}/bin
         '';
+        postInstall = ''
+          install -Dm644 packaging/drawplus.desktop -t $out/share/applications
+          install -Dm644 packaging/drawplus.xml -t $out/share/mime/packages
+        '';
       };
       devShells.x86_64-linux.default = pkgs.mkShell {
         packages = [
