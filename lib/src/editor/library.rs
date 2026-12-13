@@ -2,7 +2,7 @@
 //! and carrying a library object with the pointer to place copies.
 
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use wimp::time::{SystemTime, UNIX_EPOCH};
 
 use wimp::input::Button;
 use wimp::menus::{Entry, MenuDef, Submenu};

@@ -51,7 +51,7 @@ impl Library {
 
     /// Reads the library file at `path`.
     pub fn load(path: &Path) -> io::Result<Library> {
-        let bytes = std::fs::read(path)?;
+        let bytes = wimp::store::read(path)?;
         let mut library =
             Library::parse(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         library.path = Some(path.into());
@@ -95,9 +95,9 @@ impl Library {
             return Ok(());
         };
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)?;
+            wimp::store::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.to_bytes())
+        wimp::store::write(path, self.to_bytes())
     }
 
     /// The names, in the order they were stored.

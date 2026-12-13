@@ -125,14 +125,21 @@ impl Editor {
                     let hidden = self.layers.hidden_mask();
                     svg::export(&self.doc.drawing, &typeface, hidden).into_bytes()
                 };
-                match std::fs::write(&path, bytes) {
-                    Ok(()) => self.say(format!("Exported {}", path.display())),
+                match wimp::store::write(&path, bytes) {
+                    Ok(()) => self.handed_out(&path, format!("Exported {}", path.display())),
                     Err(e) => self.say(format!("{}: {e}", path.display())),
                 }
             }
             Purpose::SaveLibrary => {
                 self.config.library.borrow_mut().path = Some(path.clone());
-                self.library_saved(format!("Library saved to {}", path.display()))
+                let saved = self.config.library.borrow().save();
+                match saved {
+                    Ok(()) => {
+                        self.handed_out(&path, format!("Library saved to {}", path.display()))
+                    }
+                    Err(e) => self.say(format!("{}: {e}", path.display())),
+                };
+                Action::RedrawAll
             }
         }
     }

@@ -9,6 +9,7 @@ mod help;
 mod libpane;
 mod library;
 mod pathedit;
+#[cfg_attr(target_arch = "wasm32", path = "editor/print_web.rs")]
 mod print;
 mod prompt;
 mod rulers;
@@ -17,7 +18,7 @@ mod tools;
 
 use std::borrow::Cow;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use tiny_skia::{Color, Pixmap};
@@ -407,8 +408,17 @@ impl Editor {
                 .for_each(|i| *i += 1);
         }
         match self.doc.save() {
-            Ok(path) => self.say(format!("Saved {}", path.display())),
+            Ok(path) => self.handed_out(&path, format!("Saved {}", path.display())),
             Err(e) => self.say(format!("Not saved: {e}")),
+        }
+    }
+
+    /// Says `done` about the file at `path` once it is handed out (in the
+    /// browser: downloaded).
+    fn handed_out(&mut self, path: &Path, done: String) -> Action {
+        match wimp::store::download(path) {
+            Ok(()) => self.say(done),
+            Err(e) => self.say(format!("{done}, not downloaded: {e}")),
         }
     }
 

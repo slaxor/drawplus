@@ -137,9 +137,9 @@ impl Settings {
             return Ok(());
         };
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)?;
+            wimp::store::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.to_text())
+        wimp::store::write(path, self.to_text())
     }
 }
 

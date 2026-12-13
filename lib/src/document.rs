@@ -24,7 +24,7 @@ pub struct Document {
 impl Document {
     /// Reads a Draw file.
     pub fn open(path: PathBuf) -> io::Result<Document> {
-        let bytes = std::fs::read(&path)?;
+        let bytes = wimp::store::read(&path)?;
         let drawing =
             drawfile::parse(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         Ok(Document {
@@ -94,7 +94,7 @@ impl Document {
         if let Some(b) = edit::union(&self.drawing.objects) {
             self.drawing.bbox = b;
         }
-        std::fs::write(&path, drawfile::write(&self.drawing))?;
+        wimp::store::write(&path, drawfile::write(&self.drawing))?;
         self.saved = self.version;
         Ok(path)
     }

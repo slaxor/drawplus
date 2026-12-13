@@ -17,7 +17,7 @@ use wimp::input::{Button, Input};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
 use winit::window::{Fullscreen, ResizeDirection, Window, WindowId};
 
@@ -50,7 +50,7 @@ struct App {
     sway: Option<Sway>,
     mods: ModifiersState,
     last_click: Option<Click>,
-    error: Option<Box<dyn Error>>,
+    failed: bool,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             })
             .collect::<Result<_, _>>()?
     };
-    let mut app = App {
+    let app = App {
         config,
         pending,
         wins: Vec::new(),
@@ -83,10 +83,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         sway: Sway::from_env(APP),
         mods: ModifiersState::empty(),
         last_click: None,
-        error: None,
+        failed: false,
     };
-    EventLoop::new()?.run_app(&mut app)?;
-    app.error.map_or(Ok(()), Err)
+    if frontend::run(app)?.is_some_and(|app| app.failed) {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// Keys and menus from the configuration directory, each falling back to
@@ -106,17 +108,17 @@ fn load_settings() -> Settings {
     let Some(path) = frontend::config_dir(APP).map(|d| d.join(SETTINGS_FILE)) else {
         return Settings::default();
     };
-    let text = match std::fs::read_to_string(&path) {
+    let text = match wimp::store::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => {
-            eprintln!("{APP}: {}: {e}", path.display());
+            frontend::report(&format!("{APP}: {}: {e}", path.display()));
             return Settings::default();
         }
     };
     let (settings, problems) = Settings::parse(&text);
     for problem in problems {
-        eprintln!("{APP}: {}: {problem}", path.display());
+        frontend::report(&format!("{APP}: {}: {problem}", path.display()));
     }
     Settings {
         path: Some(path),
@@ -130,11 +132,11 @@ fn load_library() -> Library {
     let Some(path) = frontend::config_dir(APP).map(|d| d.join(LIBRARY_FILE)) else {
         return Library::default();
     };
-    if !path.exists() {
+    if !wimp::store::exists(&path) {
         return Library::at(path);
     }
     Library::load(&path).unwrap_or_else(|e| {
-        eprintln!("{APP}: {}: {e}", path.display());
+        frontend::report(&format!("{APP}: {}: {e}", path.display()));
         Library::default()
     })
 }
@@ -204,7 +206,7 @@ impl ApplicationHandler for App {
                 if let (true, Some(sway)) = (f, &self.sway)
                     && let Err(e) = sway.mark_focused(win.number)
                 {
-                    eprintln!("{APP}: {e}");
+                    frontend::report(&format!("{APP}: {e}"));
                 }
                 Input::Focus(f)
             }
@@ -360,7 +362,8 @@ impl App {
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, e: Box<dyn Error>) {
-        self.error = Some(e);
+        frontend::report(&format!("{APP}: {e}"));
+        self.failed = true;
         event_loop.exit();
     }
 }
