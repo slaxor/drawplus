@@ -65,3 +65,14 @@ jobs:
     with:
       app: drawplus
       package: drawplus-gui
+
+  image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, web]
+    permissions:
+      contents: read
+      packages: write
+    uses: slaxor/wimp/.github/workflows/image.yml@master
+    with:
+      app: drawplus
+      package: drawplus-gui

@@ -1752,8 +1752,8 @@ dependencies = [
 
 [[package]]
 name = "wimp"
-version = "0.1.4"
-source = "git+https://github.com/slaxor/wimp#26f67fd43c49d5b7c31777fb661f888d53b88f4e"
+version = "0.1.5"
+source = "git+https://github.com/slaxor/wimp#0db404788c4d30af079a108913ed452e520cf227"
 dependencies = [
  "arboard",
  "js-sys",
