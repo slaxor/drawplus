@@ -21,13 +21,20 @@ pub(super) enum Purpose {
     SaveLibrary,
     ExportSvg,
     ExportPdf,
+    /// Save, then close the window: the answer to the closing box.
+    SaveAndClose,
 }
 
 impl Editor {
     /// Shows the picker for saving under a new name.
     pub(super) fn pick_save(&mut self) -> Action {
+        self.pick_save_for(Purpose::Save)
+    }
+
+    /// Shows the picker for saving under a new name, for `purpose`.
+    pub(super) fn pick_save_for(&mut self, purpose: Purpose) -> Action {
         let picker = FilePicker::save(self.doc.path.as_deref());
-        self.show_picker(picker.typed(drawfile::FILETYPE, "DrawFile"), Purpose::Save)
+        self.show_picker(picker.typed(drawfile::FILETYPE, "DrawFile"), purpose)
     }
 
     /// Shows the picker for opening a file in a new window.
@@ -105,6 +112,10 @@ impl Editor {
             Purpose::Save => {
                 self.doc.path = Some(path);
                 self.save()
+            }
+            Purpose::SaveAndClose => {
+                self.doc.path = Some(path);
+                self.save_and_close()
             }
             Purpose::LoadLibrary => match Library::load(&path) {
                 Ok(loaded) => {

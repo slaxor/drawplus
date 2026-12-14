@@ -1,6 +1,8 @@
-//! The status line as a prompt: angles, names, and the question before
-//! discarding changes.
+//! The status line as a prompt: angles, names, grid settings, typed into
+//! a text field after the question.
 
+use wimp::canvas::Rect;
+use wimp::field::TextField;
 use wimp::keymap::{Key, Stroke};
 
 use super::{Action, Editor};
@@ -16,13 +18,12 @@ pub(super) enum Ask {
     LibraryRename(String),
     GridSpacing,
     GridDivisions,
-    ConfirmClose,
 }
 
 /// A question in the status line and the answer typed so far.
 pub(super) struct Prompt {
     ask: Ask,
-    pub(super) text: String,
+    pub(super) text: TextField,
 }
 
 impl Prompt {
@@ -34,7 +35,6 @@ impl Prompt {
             Ask::LibraryRename(from) => format!("Rename {from} to: "),
             Ask::GridSpacing => "Grid spacing (e.g. 2.54mm, 0.1in): ".into(),
             Ask::GridDivisions => "Grid divisions: ".into(),
-            Ask::ConfirmClose => "Drawing modified, discard changes? (y/n) ".into(),
         }
     }
 }
@@ -44,7 +44,7 @@ impl Editor {
         self.popups.close();
         self.prompt = Some(Prompt {
             ask,
-            text: initial.into(),
+            text: TextField::new(initial),
         });
         Action::Redraw
     }
@@ -53,15 +53,7 @@ impl Editor {
         let Some(prompt) = &mut self.prompt else {
             return Action::None;
         };
-        if prompt.ask == Ask::ConfirmClose {
-            self.prompt = None;
-            return if c.eq_ignore_ascii_case(&'y') {
-                Action::Close
-            } else {
-                Action::Redraw
-            };
-        }
-        prompt.text.push(c);
+        prompt.text.insert(c);
         Action::Redraw
     }
 
@@ -71,14 +63,29 @@ impl Editor {
         };
         match stroke.key {
             Key::Escape => self.prompt = None,
-            Key::Backspace => {
-                prompt.text.pop();
-            }
             Key::Return => {
                 let Prompt { ask, text } = self.prompt.take().expect("checked above");
-                return self.answer(ask, &text);
+                return self.answer(ask, text.text());
             }
+            _ if prompt.text.key(stroke) => {}
             _ => return Action::None,
+        }
+        Action::Redraw
+    }
+
+    /// Where the prompt's text field is in the status line, when there
+    /// is a prompt.
+    pub(super) fn prompt_field(&self) -> Option<Rect> {
+        let prompt = self.prompt.as_ref()?;
+        let r = self.status_rect();
+        let x = r.x + 4 + self.config.font.str_width(&prompt.label());
+        Some(Rect::new(x, r.y + 1, (r.right() - x - 4).max(0), r.h - 1))
+    }
+
+    pub(super) fn prompt_click(&mut self, x: i32, field: Rect) -> Action {
+        let font = &self.config.font;
+        if let Some(prompt) = &mut self.prompt {
+            prompt.text.click(x, field, font);
         }
         Action::Redraw
     }
@@ -104,7 +111,6 @@ impl Editor {
                 (Err(_), _) => self.say(format!("Not an angle: {text}")),
                 (_, None) => self.say("Nothing selected"),
             },
-            Ask::ConfirmClose => Action::Redraw,
         }
     }
 }
@@ -115,14 +121,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn escape_and_no_keep_the_window() {
+    fn answers_are_edited_in_the_middle() {
         let mut ed = test_editor();
-        ed.doc.edit(|_| {});
-        let answers = [Input::Char('n'), Input::Key(Stroke::plain(Key::Escape))];
-        for answer in answers {
-            ed.handle(Input::CloseRequest);
-            assert_eq!(ed.handle(answer), Action::Redraw, "{answer:?}");
-            assert!(ed.prompt.is_none());
+        ed.ask(Ask::LayerName(1), "Pats");
+        for key in [Key::Left, Key::Backspace] {
+            ed.handle(Input::Key(Stroke::plain(key)));
         }
+        ed.handle(Input::Char('d'));
+        assert_eq!(ed.prompt.as_ref().map(|p| p.text.text()), Some("Pads"));
+        ed.handle(Input::Key(Stroke::plain(Key::Return)));
+        assert_eq!(ed.layers.get(1).name.as_deref(), Some("Pads"));
+    }
+
+    #[test]
+    fn clicks_in_the_field_move_the_caret_and_elsewhere_cancel() {
+        let mut ed = test_editor();
+        ed.ask(Ask::LayerName(1), "Pads");
+        let field = ed.prompt_field().expect("a prompt");
+        let press = |x: i32, y: i32| Input::Press {
+            x,
+            y,
+            button: wimp::input::Button::Select,
+        };
+        ed.handle(press(field.x + 2, field.y + field.h / 2));
+        ed.handle(Input::Key(Stroke::plain(Key::Delete)));
+        assert_eq!(ed.prompt.as_ref().map(|p| p.text.text()), Some("ads"));
+        ed.handle(press(200, 200));
+        assert!(ed.prompt.is_none());
     }
 }

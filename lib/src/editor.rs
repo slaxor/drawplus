@@ -2,6 +2,7 @@
 //! line. Turns [`Input`] into edits and [`Action`]s for the front end,
 //! and draws itself into a [`Canvas`].
 
+mod closing;
 mod commands;
 mod files;
 mod grid;
@@ -23,11 +24,12 @@ use std::rc::Rc;
 
 use tiny_skia::{Color, Pixmap};
 use wimp::canvas::{Canvas, Rect};
+use wimp::dialog::Dialog;
 use wimp::filepicker::FilePicker;
 use wimp::furniture::{self, Furniture, Layout, Part};
 use wimp::input::{Button, Input};
 use wimp::keymap::Stroke;
-use wimp::palette::{BLACK, GREY1, GREY4, RED, WHITE};
+use wimp::palette::{BLACK, GREY1, GREY4, WHITE};
 use wimp::popups::{MenuContext, MenuEvent, Popups};
 
 use crate::config::Config;
@@ -39,6 +41,7 @@ use crate::render;
 use crate::style::Style;
 use crate::units::Unit;
 use crate::view::View;
+use closing::Closing;
 use prompt::Prompt;
 use tools::{Drag, Pending, Tool};
 
@@ -92,6 +95,7 @@ pub struct Editor {
     pending: Option<Pending>,
     popups: Popups,
     prompt: Option<Prompt>,
+    closing: Option<Dialog<Closing>>,
     message: Option<String>,
     focused: bool,
     /// Paper, grid and zoom settings, saved in the file's options object.
@@ -171,6 +175,7 @@ impl Editor {
             pending: None,
             popups: Popups::default(),
             prompt: None,
+            closing: None,
             message: None,
             focused: true,
             options,
@@ -217,7 +222,9 @@ impl Editor {
     /// Handles one input event.
     pub fn handle(&mut self, input: Input) -> Action {
         if !matches!(input, Input::Resize { .. } | Input::Focus(_))
-            && let Some(action) = self.picker_input(input)
+            && let Some(action) = self
+                .closing_input(input)
+                .or_else(|| self.picker_input(input))
         {
             return action;
         }
@@ -258,7 +265,12 @@ impl Editor {
         if self.popups.is_open() {
             return self.with_menus(|popups, ctx| popups.press(x, y, button, ctx));
         }
-        if self.prompt.is_some() && button != Button::Menu {
+        if let Some(field) = self.prompt_field()
+            && button != Button::Menu
+        {
+            if field.contains(x, y) {
+                return self.prompt_click(x, field);
+            }
             self.prompt = None;
         }
         if button == Button::Menu {
@@ -360,14 +372,6 @@ impl Editor {
             host: self,
             font: &config.font,
             bounds: Rect::new(0, 0, self.layout.w, self.layout.h),
-        }
-    }
-
-    fn request_close(&mut self) -> Action {
-        if self.doc.modified() {
-            self.ask(prompt::Ask::ConfirmClose, "")
-        } else {
-            Action::Close
         }
     }
 
@@ -518,6 +522,7 @@ impl Editor {
         );
         self.popups.draw(canvas, &config.font);
         self.draw_picker(canvas);
+        self.draw_closing(canvas);
     }
 
     fn draw_drawing(&self, canvas: &mut Canvas) {
@@ -564,10 +569,9 @@ impl Editor {
         let config = Rc::clone(&self.config);
         let font = &config.font;
         let (x, y) = (r.x + 4, r.y + 3);
-        if let Some(p) = &self.prompt {
-            let text_x = x + font.draw_str(canvas, x, y, &p.label(), BLACK);
-            let caret = text_x + font.draw_str(canvas, text_x, y, &p.text, BLACK);
-            canvas.fill(Rect::new(caret, y, 2, font.height), RED);
+        if let (Some(p), Some(field)) = (&self.prompt, self.prompt_field()) {
+            font.draw_str(canvas, x, y, &p.label(), BLACK);
+            p.text.draw(canvas, field, font, true);
             return;
         }
         let help = self
@@ -670,15 +674,6 @@ mod tests {
         for (input, want) in cases {
             assert_eq!(test_editor().handle(input), want, "{input:?}");
         }
-    }
-
-    #[test]
-    fn closing_a_modified_drawing_asks() {
-        let mut ed = test_editor();
-        ed.doc.edit(|_| {});
-        assert_eq!(ed.handle(Input::CloseRequest), Action::Redraw);
-        assert!(ed.prompt.is_some());
-        assert_eq!(ed.handle(Input::Char('y')), Action::Close);
     }
 
     #[test]
