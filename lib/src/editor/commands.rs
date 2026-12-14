@@ -63,7 +63,7 @@ pub static COMMANDS: &[Command] = &[
         ed.pick_open()
     }),
     cmd("NEWFILE", "Open a window on a new drawing", |ed, _| {
-        Action::Open(Box::new(Editor::new(Rc::clone(&ed.config))))
+        wimp::app::View::new_window(ed).map_or(Action::None, |e| Action::Open(Box::new(e)))
     }),
     cmd(
         "CLOSEWINDOW",

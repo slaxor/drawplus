@@ -645,6 +645,10 @@ impl wimp::app::View for Editor {
     fn modifiers(&mut self, shift: bool, _ctrl: bool) -> Action {
         self.set_shift(shift)
     }
+
+    fn new_window(&mut self) -> Option<Editor> {
+        Some(Editor::new(Rc::clone(&self.config)))
+    }
 }
 
 #[cfg(test)]
