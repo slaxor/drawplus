@@ -54,18 +54,6 @@ jobs:
       docs: README.md LICENSE LICENSE.spleen
       depends: fontconfig
 
-  pages:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, web]
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: slaxor/wimp/.github/workflows/pages.yml@master
-    with:
-      app: drawplus
-      package: drawplus-gui
-
   image:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, web]

@@ -52,8 +52,8 @@ Or take it into a NixOS or Home Manager flake:
 
 ## In the browser
 
-<https://slaxor.github.io/drawplus/> runs the version of the latest
-release. Its files stay in the browser (local storage, a few MB) under
+<https://drawplus.m11s.de/> runs the version of the latest release.
+Its files stay in the browser (local storage, a few MB) under
 `/home`:
 
 - **in:** the upload field above the window, or drop files on the page
