@@ -53,6 +53,11 @@ jobs:
       section: graphics
       docs: README.md LICENSE LICENSE.spleen
       depends: fontconfig
+      crash_reports_endpoint: ${{ vars.CRASH_REPORTS_ENDPOINT }}
+      crash_reports_bucket: ${{ vars.CRASH_REPORTS_BUCKET }}
+      crash_reports_key_id: ${{ vars.CRASH_REPORTS_KEY_ID }}
+    secrets:
+      CRASH_REPORTS_SECRET: ${{ secrets.CRASH_REPORTS_SECRET }}
 
   image:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -64,3 +69,8 @@ jobs:
     with:
       app: drawplus
       package: drawplus-gui
+      crash_reports_endpoint: ${{ vars.CRASH_REPORTS_ENDPOINT }}
+      crash_reports_bucket: ${{ vars.CRASH_REPORTS_BUCKET }}
+      crash_reports_key_id: ${{ vars.CRASH_REPORTS_KEY_ID }}
+    secrets:
+      CRASH_REPORTS_SECRET: ${{ secrets.CRASH_REPORTS_SECRET }}

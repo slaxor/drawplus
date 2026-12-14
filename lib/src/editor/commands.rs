@@ -62,8 +62,8 @@ pub static COMMANDS: &[Command] = &[
     cmd("OPEN", "Open a Draw file in a new window", |ed, _| {
         ed.pick_open()
     }),
-    cmd("NEWFILE", "Open a window on a new drawing", |_, _| {
-        Action::NewFile
+    cmd("NEWFILE", "Open a window on a new drawing", |ed, _| {
+        Action::Open(Box::new(Editor::new(Rc::clone(&ed.config))))
     }),
     cmd(
         "CLOSEWINDOW",
@@ -617,19 +617,19 @@ impl MenuHost for Editor {
             return self.library_object_menu(i);
         }
         let n: u8 = name.strip_prefix("LAYER")?.parse().ok()?;
-        let entry = |label: &str, command: String| Entry {
+        let entry = |label: &str, command: &str| Entry {
             label: label.into(),
-            command: Some(command),
+            command: Some(vec![Call::new(command).with(i64::from(n))]),
             submenu: None,
             separator_after: false,
         };
         Some(MenuDef {
             title: self.layers.name(n),
             entries: vec![
-                entry("Show", format!("LAYERSHOW {n}")),
-                entry("Lock", format!("LAYERLOCK {n}")),
-                entry("Rename...", format!("LAYERNAME {n}")),
-                entry("Move selection here", format!("TOLAYER {n}")),
+                entry("Show", "LAYERSHOW"),
+                entry("Lock", "LAYERLOCK"),
+                entry("Rename...", "LAYERNAME"),
+                entry("Move selection here", "TOLAYER"),
             ],
         })
     }
@@ -643,7 +643,7 @@ impl Editor {
             .into_iter()
             .map(|n| Entry {
                 label: format!("{n:>2}  {}", self.layers.name(n)),
-                command: Some(format!("LAYER {n}")),
+                command: Some(vec![Call::new("LAYER").with(i64::from(n))]),
                 submenu: Some(Submenu::Dynamic(format!("LAYER{n}"))),
                 separator_after: false,
             })
@@ -654,7 +654,7 @@ impl Editor {
         for (label, command) in [("New layer", "LAYERNEW"), ("Show all", "LAYERSHOWALL")] {
             entries.push(Entry {
                 label: label.into(),
-                command: Some(command.into()),
+                command: Some(vec![Call::new(command)]),
                 submenu: None,
                 separator_after: false,
             });
@@ -952,9 +952,8 @@ mod tests {
         for name in ed.config.menus.names() {
             let def = ed.config.menus.get(name).expect("named menu");
             for e in &def.entries {
-                if let Some(src) = &e.command {
-                    let calls = wimp::command::parse(src).expect("menu command parses");
-                    assert!(ed.known(&calls), "{name}: {src}");
+                if let Some(calls) = &e.command {
+                    assert!(ed.known(calls), "{name}: {}", wimp::command::render(calls));
                 }
             }
         }

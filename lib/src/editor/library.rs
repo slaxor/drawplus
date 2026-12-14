@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use wimp::time::{SystemTime, UNIX_EPOCH};
 
+use wimp::command::Call;
 use wimp::input::Button;
 use wimp::menus::{Entry, MenuDef, Submenu};
 
@@ -180,7 +181,7 @@ impl Editor {
             .enumerate()
             .map(|(i, name)| Entry {
                 label: name.into(),
-                command: Some(format!("LIBPLACE \"{name}\"")),
+                command: Some(vec![Call::new("LIBPLACE").with(name)]),
                 submenu: Some(Submenu::Dynamic(format!("LIB{i}"))),
                 separator_after: false,
             })
@@ -194,7 +195,7 @@ impl Editor {
             ("Load library...", "LIBLOAD"),
             ("Save library as...", "LIBSAVE"),
         ];
-        entries.extend(actions.map(|(label, command)| entry(label, command.into())));
+        entries.extend(actions.map(|(label, command)| entry(label, Call::new(command))));
         MenuDef {
             title: "Library".into(),
             entries,
@@ -208,9 +209,9 @@ impl Editor {
         Some(MenuDef {
             title: name.into(),
             entries: vec![
-                entry("Place", format!("LIBPLACE \"{name}\"")),
-                entry("Rename...", format!("LIBRENAME \"{name}\"")),
-                entry("Delete", format!("LIBDELETE \"{name}\"")),
+                entry("Place", Call::new("LIBPLACE").with(name)),
+                entry("Rename...", Call::new("LIBRENAME").with(name)),
+                entry("Delete", Call::new("LIBDELETE").with(name)),
             ],
         })
     }
@@ -235,10 +236,10 @@ fn instance(config: &Config, carry: &Carry, d: &mut Drawing, step: Option<f64>) 
     Some(object)
 }
 
-fn entry(label: &str, command: String) -> Entry {
+fn entry(label: &str, call: Call) -> Entry {
     Entry {
         label: label.into(),
-        command: Some(command),
+        command: Some(vec![call]),
         submenu: None,
         separator_after: false,
     }

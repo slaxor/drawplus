@@ -18,21 +18,21 @@ fix:
     cargo fmt --all
 
 run *args:
-    cargo run -p drawplus-gui -- {{args}}
+    cargo run -p drawplus-gui -- {{ args }}
 
 render in out="out.ppm" width="800":
-    cargo run --release -p drawplus --example render -- {{in}} {{out}} {{width}}
+    cargo run --release -p drawplus --example render -- {{ in }} {{ out }} {{ width }}
 
 roundtrip +files:
-    cargo run -p drawplus --example roundtrip -- {{files}}
+    cargo run -p drawplus --example roundtrip -- {{ files }}
 
 # Sets the version in Cargo.toml and Cargo.lock and refreshes outputHashes.json.
 bump version:
-    scripts/version.sh bump {{version}}
+    scripts/version.sh bump {{ version }}
 
 # Bumps, commits, tags v<version>, pushes branch and tag; CI builds the packages.
 release version: lint test
-    scripts/version.sh release {{version}}
+    scripts/version.sh release {{ version }}
 
 # Refreshes outputHashes.json, the Nix hashes of the git dependencies in Cargo.lock.
 hashes:

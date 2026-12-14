@@ -108,7 +108,7 @@ impl Editor {
 
     fn picked(&mut self, purpose: Purpose, path: PathBuf) -> Action {
         match purpose {
-            Purpose::Open => Action::Open(path),
+            Purpose::Open => self.open_window(path),
             Purpose::Save => {
                 self.doc.path = Some(path);
                 self.save()
@@ -220,13 +220,17 @@ mod tests {
     #[test]
     fn open_asks_the_front_end_and_escape_cancels() {
         let path = std::env::temp_dir().join(format!("drawplus-open-{},aff", std::process::id()));
-        std::fs::write(&path, b"Draw").expect("temp file");
+        let empty = crate::drawfile::write(&crate::drawfile::Drawing::default());
+        std::fs::write(&path, empty).expect("temp file");
         let mut ed = test_editor();
         run_str(&mut ed, "OPEN");
         typed(&mut ed, &path.display().to_string());
         let got = enter(&mut ed);
         std::fs::remove_file(&path).expect("cleanup");
-        assert_eq!(got, Action::Open(path));
+        match got {
+            Action::Open(window) => assert_eq!(window.title(), path.display().to_string()),
+            other => panic!("a new window, not {other:?}"),
+        }
         run_str(&mut ed, "SAVE");
         ed.handle(Input::Key(Stroke::plain(Key::Escape)));
         assert!(ed.picker.is_none());

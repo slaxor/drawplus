@@ -49,36 +49,8 @@ const WINDOW_MENU: &str = "Draw.Window";
 const PAPER_EDGE: u32 = 0x00AA_AAAA;
 const OUTSIDE_PAPER: u32 = 0x00DD_DDDD;
 
-/// What the front end has to do after an input was handled.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Action {
-    None,
-    Redraw,
-    Close,
-    ToggleSize,
-    Move,
-    ResizeDrag,
-    /// Send this window behind the others (the back icon).
-    Back,
-    /// Open a window for this file.
-    Open(PathBuf),
-    /// Open a window on a new, empty drawing.
-    NewFile,
-    /// Redraw every window: what they share changed, e.g. the library.
-    RedrawAll,
-}
-
-impl Action {
-    /// Keeps the more significant of two actions: anything the front end
-    /// must do beats a redraw, which beats nothing.
-    fn and(self, next: Action) -> Action {
-        match (self, next) {
-            (a, Action::None) => a,
-            (Action::None | Action::Redraw, b) => b,
-            (a, _) => a,
-        }
-    }
-}
+/// What the windows have to do after an input was handled.
+pub type Action = wimp::app::Action<Editor>;
 
 /// One window onto a drawing.
 pub struct Editor {
@@ -133,6 +105,15 @@ impl Editor {
     /// A window on the Draw file at `path`.
     pub fn open(path: PathBuf, config: Rc<Config>) -> io::Result<Editor> {
         Ok(Editor::with_document(Document::open(path)?, config))
+    }
+
+    /// Another window: on the Draw file at `path`, or this one saying why
+    /// it cannot be opened.
+    fn open_window(&mut self, path: PathBuf) -> Action {
+        match Editor::open(path.clone(), Rc::clone(&self.config)) {
+            Ok(editor) => Action::Open(Box::new(editor)),
+            Err(e) => self.say(format!("{}: {e}", path.display())),
+        }
     }
 
     fn with_document(doc: Document, config: Rc<Config>) -> Editor {
@@ -641,6 +622,29 @@ fn test_editor() -> Editor {
 #[cfg(test)]
 fn run_str(ed: &mut Editor, src: &str) -> Action {
     ed.run(&wimp::command::parse(src).expect("valid command"))
+}
+
+/// The editor as one of the windows [`wimp::frontend::run`] shows.
+impl wimp::app::View for Editor {
+    fn handle(&mut self, input: Input) -> Action {
+        Editor::handle(self, input)
+    }
+
+    fn draw(&self, canvas: &mut Canvas) {
+        Editor::draw(self, canvas);
+    }
+
+    fn title(&self) -> String {
+        Editor::title(self)
+    }
+
+    fn report(&mut self, message: String) {
+        Editor::report(self, message);
+    }
+
+    fn modifiers(&mut self, shift: bool, _ctrl: bool) -> Action {
+        self.set_shift(shift)
+    }
 }
 
 #[cfg(test)]
