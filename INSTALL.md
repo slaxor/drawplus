@@ -7,21 +7,20 @@ Every release on <https://github.com/slaxor/drawplus/releases> carries:
 | Debian, Ubuntu | `drawplus_<version>_amd64.deb` (or `arm64`) | `sudo apt install ./drawplus_<version>_amd64.deb` |
 | Fedora, openSUSE | `drawplus-<version>-1.x86_64.rpm` (or `aarch64`) | `sudo dnf install ./drawplus-<version>-1.x86_64.rpm` |
 | Arch | `drawplus-<version>-1-x86_64.pkg.tar.zst` (or `aarch64`) | `sudo pacman -U ./drawplus-<version>-1-x86_64.pkg.tar.zst` |
-| macOS 11+ | `drawplus-<version>-macos.dmg` (Intel and Apple silicon) | open it, drag drawplus to Applications |
 | Windows | `drawplus-<version>-windows-x64-setup.exe` | run it |
 | anything else | `drawplus-v<version>-<target>.tar.gz` / `.zip` | unpack, run `drawplus` |
 
 `SHA256SUMS` lists the checksums: `sha256sum --check --ignore-missing SHA256SUMS`.
 
-The macOS app is not notarised. The first time, open it with right-click,
-Open, or clear the quarantine flag:
+The Windows installer is not signed, so SmartScreen asks once ("More
+info", "Run anyway").
+
+There is no ready-made macOS build. With Rust installed
+(<https://rustup.rs>):
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/drawplus.app
+cargo install --locked --git https://github.com/slaxor/drawplus drawplus-gui
 ```
-
-The Windows installer is not signed either, so SmartScreen asks once
-("More info", "Run anyway").
 
 ## Nix
 
