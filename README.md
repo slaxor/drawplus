@@ -96,8 +96,3 @@ just test
 just run some,aff
 just render some,aff out.ppm 1200
 ```
-
-## License
-
-GPLv3, see [LICENSE](./LICENSE). The bundled Spleen font is BSD-2, see
-[LICENSE.spleen](./LICENSE.spleen).
