@@ -31,11 +31,12 @@ use wimp::input::{Button, Input};
 use wimp::keymap::Stroke;
 use wimp::palette::{BLACK, GREY1, GREY4, WHITE};
 use wimp::popups::{MenuContext, MenuEvent, Popups};
+use wimp::snapshot;
 
 use crate::config::Config;
 use crate::docsettings::DocSettings;
 use crate::document::Document;
-use crate::drawfile::{Bbox, Drawing, Object, Options, Point};
+use crate::drawfile::{self, Bbox, Drawing, Object, Options, Point};
 use crate::layers::Layers;
 use crate::render;
 use crate::style::Style;
@@ -107,10 +108,24 @@ impl Editor {
         Ok(Editor::with_document(Document::open(path)?, config))
     }
 
-    /// Another window: on the Draw file at `path`, or this one saying why
-    /// it cannot be opened.
+    /// The window as [`wimp::app::View::snapshot`] kept it.
+    pub fn restore(bytes: &[u8], config: Rc<Config>) -> Option<Editor> {
+        let kept = snapshot::Document::parse(bytes)?;
+        let drawing = drawfile::parse(&kept.bytes).ok()?;
+        let doc = Document::kept(drawing, kept.path, kept.modified);
+        Some(Editor::with_document(doc, config))
+    }
+
+    /// Still as it opened: a file opened from here takes its place.
+    fn untouched(&self) -> bool {
+        self.doc.path.is_none() && !self.doc.modified()
+    }
+
+    /// The Draw file at `path` in another window, or in this one while
+    /// it is untouched; else this one saying why it cannot be opened.
     fn open_window(&mut self, path: PathBuf) -> Action {
         match Editor::open(path.clone(), Rc::clone(&self.config)) {
+            Ok(editor) if self.untouched() => Action::Replace(Box::new(editor)),
             Ok(editor) => Action::Open(Box::new(editor)),
             Err(e) => self.say(format!("{}: {e}", path.display())),
         }
@@ -381,11 +396,9 @@ impl Editor {
     /// Saves to the document's file, with the current options.
     fn save(&mut self) -> Action {
         self.options.zoom = self.view.zoom;
-        let added = [
-            self.doc.drawing.set_options(&self.options),
-            self.layers.store(&mut self.doc.drawing),
-            self.doc_settings.store(&mut self.doc.drawing),
-        ];
+        let mut drawing = std::mem::take(&mut self.doc.drawing);
+        let added = self.store_settings(&mut drawing, &self.options);
+        self.doc.drawing = drawing;
         for at in added.into_iter().flatten() {
             self.selection
                 .iter_mut()
@@ -396,6 +409,16 @@ impl Editor {
             Ok(path) => self.handed_out(&path, format!("Saved {}", path.display())),
             Err(e) => self.say(format!("Not saved: {e}")),
         }
+    }
+
+    /// Writes `options`, the layers and the document's settings into
+    /// `drawing`; where each went in, if it was added.
+    fn store_settings(&self, drawing: &mut Drawing, options: &Options) -> [Option<usize>; 3] {
+        [
+            drawing.set_options(options),
+            self.layers.store(drawing),
+            self.doc_settings.store(drawing),
+        ]
     }
 
     /// Says `done` about the file at `path` once it is handed out (in the
@@ -649,11 +672,29 @@ impl wimp::app::View for Editor {
     fn new_window(&mut self) -> Option<Editor> {
         Some(Editor::new(Rc::clone(&self.config)))
     }
+
+    /// The drawing as it would be saved, unsaved changes included.
+    fn snapshot(&self) -> Option<Vec<u8>> {
+        let mut drawing = self.doc.drawing.clone();
+        let options = Options {
+            zoom: self.view.zoom,
+            ..self.options
+        };
+        self.store_settings(&mut drawing, &options);
+        let kept = snapshot::Document {
+            path: self.doc.path.clone(),
+            modified: self.doc.modified(),
+            bytes: drawfile::write(&drawing),
+        };
+        Some(kept.to_bytes())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edit;
+    use crate::style::Style;
 
     #[test]
     fn title_marks_modified() {
@@ -662,6 +703,32 @@ mod tests {
         ed.doc.path = Some("/tmp/a,aff".into());
         ed.doc.edit(|_| {});
         assert_eq!(ed.title(), "/tmp/a,aff *");
+    }
+
+    #[test]
+    fn snapshots_bring_windows_back() {
+        let square = edit::rectangle(Point::new(0, 0), Point::new(1000, 1000));
+        let cases = [
+            (None, false),
+            (Some("/home/a,aff"), false),
+            (None, true),
+            (Some("/home/b,aff"), true),
+        ];
+        for (path, modified) in cases {
+            let mut ed = test_editor();
+            ed.doc.path = path.map(PathBuf::from);
+            if modified {
+                let object = Object::Path(Style::default().path(square.clone()));
+                ed.doc.edit(|d| d.objects.push(object));
+                run_str(&mut ed, "ZOOM \"2:1\"");
+            }
+            let kept = wimp::app::View::snapshot(&ed).expect("a snapshot");
+            let back = Editor::restore(&kept, Rc::clone(&ed.config)).expect("restored");
+            let label = format!("{path:?}, modified {modified}");
+            assert_eq!(back.title(), ed.title(), "{label}");
+            assert_eq!(back.view.zoom, ed.view.zoom, "{label}");
+            assert_eq!(wimp::app::View::snapshot(&back), Some(kept), "{label}");
+        }
     }
 
     #[test]

@@ -45,7 +45,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             })
             .collect::<Result<_, _>>()?
     };
-    frontend::run(APP, WINDOW_SIZE, editors)
+    frontend::run_restoring(APP, WINDOW_SIZE, editors, move |bytes| {
+        Editor::restore(bytes, Rc::clone(&config))
+    })
 }
 
 /// Keys and menus from the configuration directory, each falling back to

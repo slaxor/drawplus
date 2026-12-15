@@ -34,6 +34,19 @@ impl Document {
         })
     }
 
+    /// A drawing kept from an earlier run, from `path` or not, with
+    /// unsaved changes or not. Without its history.
+    pub fn kept(drawing: Drawing, path: Option<PathBuf>, modified: bool) -> Document {
+        let version = u64::from(modified);
+        Document {
+            drawing,
+            path,
+            version,
+            edits: version,
+            ..Document::default()
+        }
+    }
+
     /// Whether there are unsaved changes.
     pub fn modified(&self) -> bool {
         self.version != self.saved

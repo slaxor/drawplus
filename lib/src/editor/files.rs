@@ -218,19 +218,25 @@ mod tests {
     }
 
     #[test]
-    fn open_asks_the_front_end_and_escape_cancels() {
+    fn open_replaces_untouched_windows_and_escape_cancels() {
         let path = std::env::temp_dir().join(format!("drawplus-open-{},aff", std::process::id()));
         let empty = crate::drawfile::write(&crate::drawfile::Drawing::default());
         std::fs::write(&path, empty).expect("temp file");
-        let mut ed = test_editor();
-        run_str(&mut ed, "OPEN");
-        typed(&mut ed, &path.display().to_string());
-        let got = enter(&mut ed);
-        std::fs::remove_file(&path).expect("cleanup");
-        match got {
-            Action::Open(window) => assert_eq!(window.title(), path.display().to_string()),
-            other => panic!("a new window, not {other:?}"),
+        for modified in [false, true] {
+            let mut ed = test_editor();
+            if modified {
+                ed.doc.edit(|_| {});
+            }
+            run_str(&mut ed, "OPEN");
+            typed(&mut ed, &path.display().to_string());
+            let window = match (modified, enter(&mut ed)) {
+                (false, Action::Replace(window)) | (true, Action::Open(window)) => window,
+                (_, other) => panic!("modified {modified}: {other:?}"),
+            };
+            assert_eq!(window.title(), path.display().to_string());
         }
+        std::fs::remove_file(&path).expect("cleanup");
+        let mut ed = test_editor();
         run_str(&mut ed, "SAVE");
         ed.handle(Input::Key(Stroke::plain(Key::Escape)));
         assert!(ed.picker.is_none());
